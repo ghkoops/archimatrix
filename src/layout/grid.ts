@@ -1,0 +1,955 @@
+import type { SizingProp } from "../syntax/ast.js";
+import { error, warning, type Diagnostic } from "../diagnostics.js";
+import { partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope } from "../model.js";
+import { resolveMatrix, type EllipsisDir, type Matrix } from "./matrix.js";
+import { buildShape, type Shape } from "./shape.js";
+import { estimateTextWidth, type MeasureText } from "../render/text.js";
+import { lineWidth, wrapRich, type RichLine } from "../render/rich.js";
+import {
+  applyAttrs,
+  defaultTheme,
+  resolveStyle,
+  type AlignSide,
+  type LabelAlign,
+  type LabelSide,
+  type Style,
+  type Theme,
+} from "../render/theme.js";
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface LayoutOptions {
+  theme?: Theme;
+  measureText?: MeasureText;
+}
+
+export interface LayoutResult {
+  width: number;
+  height: number;
+  boxes: Map<string, Box>;
+  /** Resolved style per node id. */
+  styles: Map<string, Style>;
+  /** Wrapped label lines per node id. */
+  labels: Map<string, RichLine[]>;
+  /**
+   * Effective corner radius per (rectangular) node: `corner-radius` if set (capped at a pill),
+   * else storages are pills (compound ones: as round as the children allow), agents angular.
+   */
+  radii: Map<string, number>;
+  /** Outlines of nodes spanning a non-rectangular set of cells (L, T, U, ...). */
+  shapes: Map<string, Shape>;
+  /** Centerlines of grid gaps and paddings; preferred routing lanes. */
+  lanes: { x: number[]; y: number[] };
+  /** Label areas of compound nodes; edges avoid them. */
+  headers: Box[];
+  /** Tables inside storages. */
+  tables: Map<string, TableLayout>;
+  /**
+   * ER relation symbols (rectangle/square of relation nodes): where it sits, its kind (`--` n:m,
+   * `->` 1:n, `<->` 1:1) and direction. Reified relations: also where their qualifier goes
+   * (`labelY`, center); their own arcs attach to the symbol, not the circle.
+   */
+  symbols: Map<string, { box: Box; op: "--" | "->" | "<->"; dir: { x: number; y: number }; labelY: number }>;
+  /** ER partition triangles: apex on the entity set's `side`, flat side facing away. */
+  partitions: { index: number; side: "top" | "bottom" | "left" | "right"; box: Box }[];
+  /** Centers of `...` cells. */
+  ellipses: { x: number; y: number; dir: EllipsisDir }[];
+  /** Null without a title or with `style title { display: none }`. */
+  title: { text: string; x: number; y: number; fontSize: number; style: Style } | null;
+}
+
+interface Sizing {
+  cellW: number;
+  cellH: number;
+  gapX: number;
+  gapY: number;
+  columns: number[];
+  rows: number[];
+  padding: number;
+}
+
+interface Tracks {
+  matrix: Matrix;
+  colW: number[];
+  rowH: number[];
+  /** Tracks of only `...` cells: they keep their size when the scope grows. */
+  dotCols: boolean[];
+  dotRows: boolean[];
+  sizing: Sizing;
+  width: number;
+  height: number;
+}
+
+export const DEFAULTS = {
+  cellW: 140,
+  cellH: 70,
+  /** Default size of a column/row holding only `...` (and `.`) cells. */
+  ellipsisTrack: 20,
+  gapX: 60,
+  gapY: 50,
+  rootPadding: 24,
+  nestedPadding: 16,
+  /** Gap between the human figure and the label. */
+  figureGapX: 8,
+  figureGapY: 6,
+  /** Offset of the stacked copy behind a stacked node (drawn into the gap, up-right). */
+  stack: 6,
+  labelPadX: 12,
+  labelPadY: 10,
+  lineHeight: 1.25,
+  /** Corner radius of states with sub-states. */
+  stateRadius: 16,
+};
+
+/** Drawn as a circle: states/entity sets with `shape: circle` (not with children), reified relations. */
+export function isCircle(n: ModelNode, s: Style): boolean {
+  if (n.kind === "relation") return n.flags.includes("reified");
+  return (n.kind === "state" || n.kind === "entity") && s.shape === "circle" && !n.children.length;
+}
+
+/** List marker in labels: ER attributes are written `- A1`. */
+export const bulletOf = (n: ModelNode) => (n.kind === "entity" ? "- " : "• ");
+
+/**
+ * ER relation symbol. On arcs and inside reified relations: a rectangle `along` × `across`,
+ * long side along the arc; as a node of its own (n-ary): a `size` square.
+ */
+export const RELATION = { size: 22, along: 28, across: 16, gap: 6 };
+
+/** A plain (not reified) relation node: just the square, its qualifier beside it. */
+export const isRelationSquare = (n: ModelNode) => n.kind === "relation" && !n.flags.includes("reified");
+
+/** Petri net places and NOPs. */
+export const PETRI = { place: 16, bigPlace: 26, nopW: 28, nopH: 8, seqPad: 5, dotsRow: 14, minTransition: 60 };
+
+/**
+ * Small fixed-size nodes, centered in their cell, label beside them (right by default):
+ * relation squares, Petri net places (not subnets) and NOPs.
+ */
+export function isSmall(n: ModelNode): boolean {
+  return isRelationSquare(n) || n.kind === "nop" || (n.kind === "place" && !n.children.length);
+}
+
+/** Size of a small node. */
+export function smallSize(n: ModelNode, s: Style): { w: number; h: number } {
+  if (n.kind === "nop") return { w: PETRI.nopW, h: PETRI.nopH };
+  if (n.kind === "place") {
+    const d = s.capacity !== null ? PETRI.bigPlace : PETRI.place;
+    return { w: d, h: d };
+  }
+  return { w: RELATION.size, h: RELATION.size };
+}
+
+/** Angular nodes (corner radius 0): agents, transitions, NOPs, lanes. */
+export const isAngular = (n: ModelNode) => n.kind === "agent" || n.kind === "transition" || n.kind === "nop" || n.kind === "lane";
+
+/** Rows of a compact sequence (T1, T2, …): wrapped text and minimum height of each ("..." = a ⋮ row). */
+export function sequenceRows(labels: string[], width: number, s: Style, measure: MeasureText): { lines: RichLine[]; h: number; dots: boolean }[] {
+  return labels.map((l) => {
+    if (l.trim() === "...") return { lines: [], h: PETRI.dotsRow, dots: true };
+    const lines = wrapRich(l, width, s, measure);
+    return { lines, h: lines.length * s.fontSize * DEFAULTS.lineHeight + PETRI.seqPad * 2, dots: false };
+  });
+}
+
+/** Side of a relation square its qualifier goes on (default: right). */
+export function relationLabelSide(s: Style): "top" | "bottom" | "left" | "right" {
+  return s.labelSide === null || s.labelSide === "center" ? "right" : s.labelSide;
+}
+
+/** Top-left corner of a `bw`×`bh` label block beside a relation square. */
+export function relationLabelAt(box: Box, side: "top" | "bottom" | "left" | "right", bw: number, bh: number): { x: number; y: number } {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const g = RELATION.gap;
+  switch (side) {
+    case "top":
+      return { x: cx - bw / 2, y: box.y - g - bh };
+    case "bottom":
+      return { x: cx - bw / 2, y: box.y + box.h + g };
+    case "left":
+      return { x: box.x - g - bw, y: cy - bh / 2 };
+    case "right":
+      return { x: box.x + box.w + g, y: cy - bh / 2 };
+  }
+}
+
+/** ER partition triangle: depth (along the normal) and width (its flat side). */
+export const PARTITION = { depth: 14, width: 24, gap: 6 };
+
+/** Start states: distance of the inner outline from the outer one. */
+export const START_INSET = 4;
+
+/** Corner radius of a storage box: a pill (half the shorter side). */
+export function storageRadius(box: Box): number {
+  return Math.min(box.w, box.h) / 2;
+}
+
+/**
+ * Largest corner radius (up to a pill) for which every child box stays inside the rounded
+ * outline with some clearance. A child corner at distances dx, dy from a box corner stays
+ * inside a corner arc of radius r when (r - dx)² + (r - dy)² ≤ r², i.e. r ≤ dx + dy + √(2·dx·dy).
+ */
+export function fittingRadius(box: Box, children: Box[]): number {
+  const clearance = 6;
+  let r = storageRadius(box);
+  for (const c of children) {
+    const insets = [
+      [c.x - box.x, c.y - box.y],
+      [box.x + box.w - (c.x + c.w), c.y - box.y],
+      [c.x - box.x, box.y + box.h - (c.y + c.h)],
+      [box.x + box.w - (c.x + c.w), box.y + box.h - (c.y + c.h)],
+    ] as const;
+    for (const [ix, iy] of insets) {
+      const dx = Math.max(0, ix - clearance);
+      const dy = Math.max(0, iy - clearance);
+      r = Math.min(r, dx + dy + Math.sqrt(2 * dx * dy));
+    }
+  }
+  return r;
+}
+
+/** A storage's table, positioned. Cells are rich text lines, ready to draw. */
+export interface TableLayout {
+  box: Box;
+  colW: number[];
+  /** Height of each row, header first (if any). */
+  rowH: number[];
+  header: RichLine[][] | null;
+  rows: RichLine[][][];
+  align: ("left" | "center" | "right" | null)[];
+  /** Text style of the cells (node style, slightly smaller font). */
+  style: Style;
+}
+
+const TABLE = { padX: 6, padY: 3, fontDelta: -2, minFont: 8, margin: 14 };
+
+/** Size a table: columns as wide as their widest cell, rows as tall as their tallest. */
+export function measureTable(t: ModelTable, s: Style, measure: MeasureText): Omit<TableLayout, "box"> & { w: number; h: number } {
+  const style = { ...s, fontSize: Math.max(TABLE.minFont, s.fontSize + TABLE.fontDelta) };
+  const cell = (text: string) => wrapRich(text, Infinity, style, measure);
+  const header = t.header ? t.header.map((c) => cell(c).map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, bold: true })) }))) : null;
+  const rows = t.rows.map((r) => r.map(cell));
+  const all = [...(header ? [header] : []), ...rows];
+  const colW = Array.from(
+    { length: t.columns },
+    (_, c) => Math.max(0, ...all.map((r) => Math.max(0, ...(r[c] ?? []).map((l) => lineWidth(l, style, measure))))) + TABLE.padX * 2,
+  );
+  const rowH = all.map((r) => Math.max(1, ...r.map((c) => c.length)) * style.fontSize * DEFAULTS.lineHeight + TABLE.padY * 2);
+  const w = colW.reduce((a, b) => a + b, 0);
+  const h = rowH.reduce((a, b) => a + b, 0);
+  return { colW, rowH, header, rows, align: t.align, style, w, h };
+}
+
+export interface LabelPlacement {
+  side: LabelSide;
+  align: LabelAlign;
+}
+
+/**
+ * Effective label position: style, else compound agent `top start`, compound storage and
+ * storage with a table `top center`, leaf `center`.
+ */
+export function labelPlacement(n: ModelNode, s: Style): LabelPlacement {
+  // `center` makes no sense next to a table: it goes on top.
+  if (s.labelSide && !(n.table && s.labelSide === "center")) return { side: s.labelSide, align: s.labelAlign ?? "center" };
+  if (n.table) return { side: "top", align: s.labelAlign ?? "center" };
+  if (!n.children.length) return { side: "center", align: "center" };
+  // Rounded compounds (storages, states): centered between the rounded ends.
+  // Agents, Petri subnets and lanes: top left; rounded compounds: top center.
+  const left = n.kind === "agent" || n.kind === "transition" || n.kind === "place" || n.kind === "lane";
+  return { side: "top", align: left ? "start" : "center" };
+}
+
+/** Size of the label block: text lines plus the human figure next to them. */
+export function labelBlock(
+  n: ModelNode,
+  lines: RichLine[],
+  s: Style,
+  measure: MeasureText,
+): { bw: number; bh: number; tw: number; th: number } {
+  const th = lines.length * s.fontSize * DEFAULTS.lineHeight;
+  const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
+  const f = figure(s);
+  const beside = n.humanSide === "left" || n.humanSide === "right";
+  const bw = beside ? tw + f.besideW : n.humanSide ? Math.max(tw, f.w) : tw;
+  const bh = beside ? Math.max(th, f.h) : th + (n.humanSide ? f.aboveH : 0);
+  return { bw, bh, tw, th };
+}
+
+/** Top-left corner of a `bw`×`bh` label block placed in `box` (padding included). */
+export function placeLabel(box: Box, p: LabelPlacement, bw: number, bh: number): { x: number; y: number } {
+  const px = DEFAULTS.labelPadX;
+  const py = DEFAULTS.labelPadY;
+  const along = (start: number, size: number, block: number, pad: number) =>
+    p.align === "start" ? start + pad : p.align === "end" ? start + size - pad - block : start + (size - block) / 2;
+  switch (p.side) {
+    case "top":
+      return { x: along(box.x, box.w, bw, px), y: box.y + py };
+    case "bottom":
+      return { x: along(box.x, box.w, bw, px), y: box.y + box.h - py - bh };
+    case "left":
+      return { x: box.x + px, y: along(box.y, box.h, bh, py) };
+    case "right":
+      return { x: box.x + box.w - px - bw, y: along(box.y, box.h, bh, py) };
+    case "center":
+      return { x: box.x + (box.w - bw) / 2, y: box.y + (box.h - bh) / 2 };
+  }
+}
+
+/** Size of the human stick figure for a style, plus the room it takes next to / above the label. */
+export function figure(s: Style): { w: number; h: number; besideW: number; aboveH: number } {
+  const h = s.humanSize;
+  const w = (h * 12) / 22;
+  return { w, h, besideW: w + DEFAULTS.figureGapX, aboveH: h + DEFAULTS.figureGapY };
+}
+
+/** Compute boxes for every node. Matrix errors are appended to `diagnostics`. */
+export function layoutModel(model: Model, options: LayoutOptions = {}, diagnostics: Diagnostic[] = []): LayoutResult {
+  const theme = options.theme ?? defaultTheme;
+  const measure = options.measureText ?? estimateTextWidth;
+  const tracksCache = new Map<Scope, Tracks>();
+  const styles = new Map<string, Style>();
+  const labels = new Map<string, RichLine[]>();
+  const boxes = new Map<string, Box>();
+  /**
+   * Lanes, obstacles and dots per scope (root = ""), plus each compound's label header,
+   * so a re-placed compound (node `align`) can replace what it contributed.
+   */
+  type Owned = { lanesX: number[]; lanesY: number[]; headers: Box[]; ellipses: LayoutResult["ellipses"] };
+  const owned = new Map<string, Owned>();
+  const own = (key: string): Owned => {
+    let o = owned.get(key);
+    if (!o) owned.set(key, (o = { lanesX: [], lanesY: [], headers: [], ellipses: [] }));
+    return o;
+  };
+  /** Sizing of the scope each node sits in (nested scopes inherit cell and gap from it). */
+  const parentSizing = new Map<string, Sizing>();
+  const tables = new Map<string, TableLayout>();
+  const shapes = new Map<string, Shape>();
+  const radii = new Map<string, number>();
+  /** Area each leaf was given (circles are smaller than it); `align` shrinks within it. */
+  const areas = new Map<string, Box>();
+  /** Labels drawn outside their node (relation qualifiers); edges avoid them. */
+  const outside = new Map<string, Box>();
+
+  for (const n of model.nodes.values()) {
+    styles.set(n.id, resolveStyle(theme, model.styles, n.kind, n.id, n.classes, n.attrs));
+  }
+
+  const styleOf = (n: ModelNode) => styles.get(n.id)!;
+  const lineH = (s: Style) => s.fontSize * DEFAULTS.lineHeight;
+  /** Height of label text plus human figure, depending on where the figure sits. */
+  const contentH = (n: ModelNode, lines: number) => {
+    const th = lines * lineH(styleOf(n));
+    const f = figure(styleOf(n));
+    if (n.humanSide === "left" || n.humanSide === "right") return Math.max(th, f.h);
+    return th + (n.humanSide ? f.aboveH : 0);
+  };
+  /**
+   * Space a compound node reserves for its label on each side. Storages reserve the
+   * same space on the opposite side too, so children sit centered between the rounded ends.
+   */
+  const reserve = (n: ModelNode) => {
+    const s = styleOf(n);
+    const pl = labelPlacement(n, s);
+    const { bw, bh } = labelBlock(n, wrap(n, Infinity), s, measure);
+    const r = { top: 0, bottom: 0, left: 0, right: 0 };
+    const side = pl.side === "center" ? "top" : pl.side;
+    r[side] = side === "top" || side === "bottom" ? bh + DEFAULTS.labelPadY * 2 : bw + DEFAULTS.labelPadX * 2;
+    if (n.kind === "storage" || n.kind === "state" || n.kind === "entity") {
+      const opposite = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
+      r[opposite[side]] = r[side];
+    }
+    return { ...r, bw, bh };
+  };
+  const extraW = (n: ModelNode) =>
+    n.humanSide === "left" || n.humanSide === "right" ? figure(styleOf(n)).besideW : 0;
+  const wrap = (n: ModelNode, width: number) => {
+    const s = styleOf(n);
+    return wrapRich(n.label, width, s, measure, bulletOf(n));
+  };
+  /** Widest unbreakable piece of the label (wrapping at width 0 puts every word on its own line). */
+  const longestWord = (n: ModelNode) => {
+    const s = styleOf(n);
+    return Math.max(0, ...wrapRich(n.label, 0, s, measure, bulletOf(n)).map((l) => lineWidth(l, s, measure)));
+  };
+
+  /** Wrapping width of a circle's label: about the inner square, at least the longest word. */
+  const circleTextW = (n: ModelNode, d: number) => Math.max(longestWord(n), d * 0.75);
+
+  /** Minimum box size of a node. */
+  const minSize = (n: ModelNode, sizing: Sizing): { w: number; h: number } => {
+    const padX = DEFAULTS.labelPadX * 2 + extraW(n);
+    if (n.children.length) {
+      const inner = tracks(n, sizing);
+      const s = styleOf(n);
+      const r = reserve(n);
+      return {
+        w: Math.max(inner.width + r.left + r.right, r.bw + DEFAULTS.labelPadX * 2),
+        h: Math.max(inner.height + r.top + r.bottom, r.bh + DEFAULTS.labelPadY * 2),
+      };
+    }
+    if (n.table) {
+      // Label band on its side, table in the rest; margins keep the table off the rounded outline.
+      const s = styleOf(n);
+      const t = measureTable(n.table, s, measure);
+      const { bw, bh } = labelBlock(n, wrap(n, Infinity), s, measure);
+      const side = labelPlacement(n, s).side;
+      const m = TABLE.margin;
+      if (side === "left" || side === "right") {
+        return { w: bw + DEFAULTS.labelPadX * 2 + t.w + m * 2, h: Math.max(bh + DEFAULTS.labelPadY * 2, t.h + m * 2) };
+      }
+      return { w: Math.max(bw + padX, t.w + m * 2) + m * 2, h: bh + DEFAULTS.labelPadY * 2 + t.h + m };
+    }
+    const s = styleOf(n);
+    if (isSmall(n)) {
+      // In the middle of its area; the label beside it, room kept on both sides.
+      const { w: dw, h: dh } = smallSize(n, s);
+      // A multi-token place shows its capacity below it.
+      const capH = n.kind === "place" && s.capacity !== null ? 2 * (RELATION.gap + lineH(s)) : 0;
+      if (!n.label) return { w: dw, h: dh + capH };
+      const lines = wrap(n, Infinity);
+      const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
+      const th = lines.length * lineH(s);
+      const side = relationLabelSide(s);
+      return side === "top" || side === "bottom"
+        ? { w: Math.max(dw, tw), h: dh + 2 * (RELATION.gap + th) + capH }
+        : { w: dw + 2 * (RELATION.gap + tw), h: Math.max(dh + capH, th) };
+    }
+    if (n.sequence) {
+      // Compact sequence: one row per transition, as wide as the widest.
+      const rows = sequenceRows(n.sequence, Infinity, s, measure);
+      const tw = Math.max(0, ...rows.flatMap((r) => r.lines.map((l) => lineWidth(l, s, measure))));
+      return { w: tw + DEFAULTS.labelPadX * 2, h: rows.reduce((a, r) => a + r.h, 0) };
+    }
+    if (isCircle(n, s)) {
+      // The label's bounding box fits inside the circle (a reified relation also holds its square).
+      const lines = wrap(n, circleTextW(n, sizing.cellH));
+      const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
+      const square = n.kind === "relation" ? RELATION.across + RELATION.gap : 0;
+      const symbolW = n.kind === "relation" ? RELATION.along : 0;
+      const d = Math.hypot(Math.max(tw, symbolW), lines.length * lineH(s) + square) + DEFAULTS.labelPadY * 2 + (s.start ? START_INSET * 2 : 0);
+      return { w: d, h: d };
+    }
+    if (n.kind === "transition") {
+      // Petri net transitions: as wide as their text (up to the cell width), wrapped beyond that.
+      const full = Math.max(0, ...wrap(n, Infinity).map((l) => lineWidth(l, s, measure)));
+      const tw = Math.max(longestWord(n), Math.min(full, sizing.cellW - padX));
+      return { w: tw + padX, h: contentH(n, wrap(n, tw).length) + DEFAULTS.labelPadY * 2 };
+    }
+    const textW = Math.max(sizing.cellW - padX, longestWord(n));
+    const lines = wrap(n, textW).length;
+    // Storages (and states) have fully rounded ends; keep the label clear of them.
+    const roundW = isAngular(n) ? 0 : DEFAULTS.labelPadX * 2;
+    return { w: longestWord(n) + padX + roundW, h: contentH(n, lines) + DEFAULTS.labelPadY * 2 };
+  };
+
+  // Petri nets: small places and transitions, so smaller cells and gaps.
+  const base = model.type === "fmc-petri" ? { cellW: 120, cellH: 28, gapX: 30, gapY: 22 } : DEFAULTS;
+  const resolveSizing = (props: SizingProp[], parent: Sizing | null): Sizing => {
+    const s: Sizing = {
+      cellW: parent?.cellW ?? base.cellW,
+      cellH: parent?.cellH ?? base.cellH,
+      gapX: parent?.gapX ?? base.gapX,
+      gapY: parent?.gapY ?? base.gapY,
+      columns: [],
+      rows: [],
+      padding: parent ? DEFAULTS.nestedPadding : DEFAULTS.rootPadding,
+    };
+    for (const p of props) {
+      if (p.name === "cell") [s.cellW, s.cellH] = [p.width, p.height];
+      else if (p.name === "gap") [s.gapX, s.gapY] = [p.column, p.row];
+      else if (p.name === "columns") s.columns = p.sizes;
+      else if (p.name === "rows") s.rows = p.sizes;
+      else if (p.name === "padding") s.padding = p.value;
+    }
+    return s;
+  };
+
+  /** Intrinsic track sizes of a scope (bottom-up). */
+  const tracks = (scope: Scope, parentSizing: Sizing | null): Tracks => {
+    const cached = tracksCache.get(scope);
+    if (cached) return cached;
+    const sizing = resolveSizing(scope.sizing, parentSizing);
+    const owner = "id" in scope ? `"${(scope as ModelNode).id}"` : "diagram";
+    const { matrix, diagnostics: d } = resolveMatrix(scope, owner);
+    diagnostics.push(...d);
+
+    // Tracks with a `...` and otherwise only `.` cells or nodes that also span other tracks
+    // are narrow by default and don't take extra space.
+    const rowsOf = scope.layout?.rows ?? [];
+    const dotTrack = (cells: ({ id: string | null; ellipsis?: true } | undefined)[], spansOthers: (id: string) => boolean) =>
+      cells.some((c) => c?.ellipsis) && cells.every((c) => !c || c.id === null || spansOthers(c.id));
+    const span = (id: string) => matrix.placements.get(id);
+    const dotCols = Array.from({ length: matrix.cols }, (_, i) =>
+      dotTrack(rowsOf.map((r) => r.cells[i]), (id) => (span(id)?.colSpan ?? 1) > 1),
+    );
+    const dotRows = Array.from({ length: matrix.rows }, (_, i) =>
+      dotTrack(rowsOf[i]?.cells ?? [], (id) => (span(id)?.rowSpan ?? 1) > 1),
+    );
+    const colW = dotCols.map((d, i) => sizing.columns[i] ?? (d ? DEFAULTS.ellipsisTrack : sizing.cellW));
+    const rowH = dotRows.map((d, i) => sizing.rows[i] ?? (d ? DEFAULTS.ellipsisTrack : sizing.cellH));
+
+    const entries = scope.children
+      .map((c) => ({ c, p: matrix.placements.get(c.id) }))
+      .filter((e): e is { c: ModelNode; p: NonNullable<typeof e.p> } => !!e.p)
+      .map((e) => ({ ...e, min: minSize(e.c, sizing) }));
+
+    // Single-span items first, then grow spanned tracks evenly where needed.
+    const grow = (sizes: number[], start: number, span: number, need: number, gap: number) => {
+      const have = sizes.slice(start, start + span).reduce((a, b) => a + b, 0) + gap * (span - 1);
+      if (need <= have) return;
+      const add = (need - have) / span;
+      for (let i = start; i < start + span; i++) sizes[i] = sizes[i]! + add;
+    };
+    for (const pass of [1, 2]) {
+      for (const { p, min } of entries) {
+        if ((p.colSpan === 1) === (pass === 1)) grow(colW, p.col, p.colSpan, min.w, sizing.gapX);
+        if ((p.rowSpan === 1) === (pass === 1)) grow(rowH, p.row, p.rowSpan, min.h, sizing.gapY);
+      }
+    }
+
+    const sum = (xs: number[], gap: number) => xs.reduce((a, b) => a + b, 0) + gap * Math.max(0, xs.length - 1);
+    const t: Tracks = {
+      matrix,
+      colW,
+      rowH,
+      dotCols,
+      dotRows,
+      sizing,
+      width: sum(colW, sizing.gapX) + sizing.padding * 2,
+      height: sum(rowH, sizing.gapY) + sizing.padding * 2,
+    };
+    tracksCache.set(scope, t);
+    return t;
+  };
+
+  /** Box, label, radius (and table) of a leaf node with a rectangular area. */
+  /** Leaf nodes spanning several columns (Petri net transitions then stretch into bars). */
+  const wide = new Set<string>();
+  const placeLeaf = (child: ModelNode, area: Box) => {
+    areas.set(child.id, area);
+    const s0 = styleOf(child);
+    if (child.kind === "transition" && !wide.has(child.id)) {
+      // Petri net transitions are as wide as their text, centered in the cell.
+      const min = minSize(child, parentSizing.get(child.id) ?? resolveSizing([], null));
+      const w = Math.min(area.w, Math.max(min.w, PETRI.minTransition));
+      const box = { x: area.x + (area.w - w) / 2, y: area.y, w, h: area.h };
+      boxes.set(child.id, box);
+      radii.set(child.id, 0);
+      // Wrap within the box (+1: rounding must not push the last word to a new line).
+      labels.set(child.id, wrap(child, box.w - DEFAULTS.labelPadX * 2 + 1));
+      return;
+    }
+    if (isSmall(child)) {
+      const { w: dw, h: dh } = smallSize(child, s0);
+      const box = { x: area.x + (area.w - dw) / 2, y: area.y + (area.h - dh) / 2, w: dw, h: dh };
+      boxes.set(child.id, box);
+      radii.set(child.id, child.kind === "place" ? dw / 2 : 0);
+      labels.set(child.id, wrap(child, Infinity));
+      if (child.label) {
+        const lines = labels.get(child.id)!;
+        const bw = Math.max(0, ...lines.map((l) => lineWidth(l, s0, measure)));
+        const bh = lines.length * lineH(s0);
+        const at = relationLabelAt(box, relationLabelSide(s0), bw, bh);
+        outside.set(child.id, { x: at.x - 2, y: at.y - 2, w: bw + 4, h: bh + 4 });
+      } else outside.delete(child.id);
+      // Capacity of a multi-token place, below it.
+      if (child.kind === "place" && s0.capacity !== null) {
+        const t = s0.capacity === "inf" ? "cap. ∞" : `cap. ${s0.capacity}`;
+        const w = measure(t, s0.fontSize, s0.fontFamily);
+        outside.set(`${child.id}#cap`, { x: box.x + box.w / 2 - w / 2 - 2, y: box.y + box.h + RELATION.gap - 2, w: w + 4, h: lineH(s0) + 4 });
+      } else outside.delete(`${child.id}#cap`);
+      return;
+    }
+    if (isCircle(child, s0)) {
+      // Circles sit in the middle of their area, as large as it allows.
+      const d = Math.min(area.w, area.h);
+      const box = { x: area.x + (area.w - d) / 2, y: area.y + (area.h - d) / 2, w: d, h: d };
+      boxes.set(child.id, box);
+      radii.set(child.id, d / 2);
+      labels.set(child.id, wrap(child, circleTextW(child, d)));
+      return;
+    }
+    const box = area;
+    boxes.set(child.id, box);
+    if (child.table) placeTable(child, box);
+    else {
+      const s = styleOf(child);
+      const pill = storageRadius(box);
+      labels.set(child.id, wrap(child, box.w - DEFAULTS.labelPadX * 2 - extraW(child)));
+      // ER entity sets with several lines (attributes): as round as the text allows.
+      let auto = pill;
+      if (child.kind === "entity" && labels.get(child.id)!.length > 1) {
+        const { bw, bh } = labelBlock(child, labels.get(child.id)!, s, measure);
+        const at = placeLabel(box, labelPlacement(child, s), bw, bh);
+        auto = fittingRadius(box, [{ x: at.x, y: at.y, w: bw, h: bh }]);
+      }
+      radii.set(child.id, isAngular(child) ? 0 : Math.min(s.cornerRadius ?? auto, pill));
+    }
+  };
+
+  const placeTable = (child: ModelNode, box: Box) => {
+    const s = styleOf(child);
+    labels.set(child.id, wrap(child, Infinity));
+    const t = measureTable(child.table!, s, measure);
+    const lb = labelBlock(child, labels.get(child.id)!, s, measure);
+    // The table is centered in what the label band leaves free.
+    const side = labelPlacement(child, s).side;
+    const area = { ...box };
+    const bandV = lb.bh + DEFAULTS.labelPadY * 2;
+    const bandH = lb.bw + DEFAULTS.labelPadX * 2;
+    if (side === "top") [area.y, area.h] = [box.y + bandV, box.h - bandV];
+    else if (side === "bottom") area.h = box.h - bandV;
+    else if (side === "left") [area.x, area.w] = [box.x + bandH, box.w - bandH];
+    else if (side === "right") area.w = box.w - bandH;
+    // `table-align` places the table in the free area (margin from the outline); default:
+    // centered, close under a top label.
+    const m = TABLE.margin;
+    const pos = (start: number, size: number, len: number, where: string | null, near: number, far: number) =>
+      where === "left" || where === "top"
+        ? start + near
+        : where === "right" || where === "bottom"
+          ? start + size - far - len
+          : start + (size - len) / 2;
+    // Next to the label band the label padding already separates them.
+    const [nearX, farX] = [side === "left" ? 0 : m, side === "right" ? 0 : m];
+    const [nearY, farY] = [side === "top" ? m / 2 : m, side === "bottom" ? m / 2 : m];
+    const tb = {
+      x: pos(area.x, area.w, t.w, s.tableX, nearX, farX),
+      y: pos(area.y, area.h, t.h, s.tableY, nearY, farY),
+      w: t.w,
+      h: t.h,
+    };
+    if (s.tableY === null && side === "top") tb.y = Math.min(tb.y, area.y + nearY);
+    tables.set(child.id, { ...t, box: tb });
+    const fit = fittingRadius(box, [tb]);
+    radii.set(child.id, Math.min(s.cornerRadius ?? fit, storageRadius(box)));
+  };
+
+  /**
+   * `align: <node> <sides…>` on leaf nodes: move the named sides of the box onto the same
+   * sides of the other node (e.g. `align: fleet_images top`). The box only shrinks within
+   * its own cell area; referenced nodes that are aligned themselves are resolved first.
+   */
+  const alignNodes = () => {
+    const done = new Set<string>();
+    const resolve = (n: ModelNode, path: Set<string>) => {
+      if (done.has(n.id)) return;
+      done.add(n.id);
+      const s = styleOf(n);
+      const attr = [...n.attrs].reverse().find((a) => a.key.startsWith("align"));
+      const loc = attr?.loc ?? n.idLoc;
+      const sides = Object.entries(s.alignTo) as [AlignSide, string][];
+      if (!sides.length) {
+        if (s.align && s.alignNoSides) {
+          diagnostics.push(error(`align on a node needs the sides to align: align: ${s.align} top|bottom|left|right|center|middle …`, loc));
+        }
+        return;
+      }
+      if (shapes.has(n.id)) {
+        diagnostics.push(error(`align on nodes works only for nodes with a rectangular area ("${n.id}")`, loc));
+        return;
+      }
+      // A moved parent lays its children out again: settle ancestors first.
+      for (let a = n.parent; a; a = a.parent) resolve(a, new Set(path));
+      path.add(n.id);
+      const related = (a: ModelNode, b: ModelNode) => {
+        for (let p = b.parent; p; p = p.parent) if (p === a) return true;
+        return false;
+      };
+      const cell = areas.get(n.id) ?? boxes.get(n.id)!;
+      let [x0, y0, x1, y1] = [cell.x, cell.y, cell.x + cell.w, cell.y + cell.h];
+      let cx: number | null = null;
+      let cy: number | null = null;
+      for (const [side, id] of sides) {
+        const ref = model.nodes.get(id);
+        if (!ref) {
+          diagnostics.push(error(`Unknown node "${id}" in align`, loc));
+          continue;
+        }
+        if (ref === n || path.has(ref.id)) {
+          diagnostics.push(error(`Circular align: "${n.id}" and "${ref.id}"`, loc));
+          continue;
+        }
+        if (related(n, ref) || related(ref, n)) {
+          diagnostics.push(error(`"${n.id}" cannot align with its own ${related(n, ref) ? "child" : "parent"} "${ref.id}"`, loc));
+          continue;
+        }
+        resolve(ref, new Set(path));
+        const r = boxes.get(ref.id)!;
+        if (side === "top") y0 = r.y;
+        if (side === "bottom") y1 = r.y + r.h;
+        if (side === "left") x0 = r.x;
+        if (side === "right") x1 = r.x + r.w;
+        if (side === "center") cx = r.x + r.w / 2;
+        if (side === "middle") cy = r.y + r.h / 2;
+      }
+      // center / middle: same center, own size; shrinks evenly to stay inside the cell area.
+      const centered = (lo: number, hi: number, c: number, min: number, max: number): [number, number] | null => {
+        const half = Math.min((hi - lo) / 2, c - min, max - c);
+        return half < 5 ? null : [c - half, c + half];
+      };
+      if (cx !== null) {
+        const r = centered(x0, x1, cx, cell.x, cell.x + cell.w);
+        if (r) [x0, x1] = r;
+        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.center}": its center lies outside the cell area of "${n.id}"`, loc));
+      }
+      if (cy !== null) {
+        const r = centered(y0, y1, cy, cell.y, cell.y + cell.h);
+        if (r) [y0, y1] = r;
+        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.middle}": its middle lies outside the cell area of "${n.id}"`, loc));
+      }
+      const clamped = [
+        Math.max(x0, cell.x),
+        Math.max(y0, cell.y),
+        Math.min(x1, cell.x + cell.w),
+        Math.min(y1, cell.y + cell.h),
+      ] as const;
+      const tooSmall = clamped[2] - clamped[0] < 10 || clamped[3] - clamped[1] < 10;
+      if (tooSmall || clamped.some((v, i) => v !== [x0, y0, x1, y1][i])) {
+        const what = sides.map(([side, id]) => `${side}: ${id}`).join(", ");
+        diagnostics.push(warning(`"${n.id}" can only shrink within its own cell area; align (${what}) reaches outside it`, loc));
+      }
+      if (tooSmall) return;
+      const box = { x: clamped[0], y: clamped[1], w: clamped[2] - clamped[0], h: clamped[3] - clamped[1] };
+      if (n.children.length) {
+        const min = minSize(n, parentSizing.get(n.id)!);
+        if (box.w < min.w - 0.5 || box.h < min.h - 0.5) {
+          diagnostics.push(warning(`"${n.id}" would be too small for its content after align; left unchanged`, loc));
+          return;
+        }
+        placeCompound(n, box);
+      } else placeLeaf(n, box);
+    };
+    for (const n of model.nodes.values()) resolve(n, new Set());
+  };
+
+  /** Assign absolute boxes (top-down); extra space is spread over the tracks. */
+  /** Compound node: label header, children laid out inside, corner radius. Replaces earlier results for it. */
+  const placeCompound = (child: ModelNode, box: Box) => {
+    const o: Owned = { lanesX: [], lanesY: [], headers: [], ellipses: [] };
+    owned.set(child.id, o);
+    boxes.set(child.id, box);
+    labels.set(child.id, wrap(child, Infinity));
+    const r = reserve(child);
+    const at = placeLabel(box, labelPlacement(child, styleOf(child)), r.bw, r.bh);
+    const [px, py] = [DEFAULTS.labelPadX, DEFAULTS.labelPadY];
+    o.headers.push({ x: at.x - px, y: at.y - py, w: r.bw + px * 2, h: r.bh + py * 2 });
+    const t = tracks(child, parentSizing.get(child.id)!);
+    place(child, t, box.x + r.left, box.y + r.top, box.w - r.left - r.right, box.h - r.top - r.bottom);
+    const fit = child.kind !== "agent" ? fittingRadius(box, child.children.map((c) => boxes.get(c.id)!).filter(Boolean)) : 0;
+    // FMC: agents are always angular; corner-radius only shapes storages and states.
+    // States with sub-states: a rounded rectangle (not as round as possible, which looks like an ellipse).
+    // Entity sets: as round as children and label allow; states: a moderate rounded rectangle.
+    const label = { x: at.x, y: at.y, w: r.bw, h: r.bh };
+    const auto =
+      child.kind === "entity"
+        ? fittingRadius(box, [...child.children.map((c) => boxes.get(c.id)!).filter(Boolean), label])
+        : child.kind === "state" || child.kind === "place"
+          ? Math.min(DEFAULTS.stateRadius, fit)
+          : fit;
+    radii.set(child.id, isAngular(child) ? 0 : Math.min(styleOf(child).cornerRadius ?? auto, storageRadius(box)));
+  };
+
+  const place = (scope: Scope, t: Tracks, x: number, y: number, w: number, h: number) => {
+    const colW = spread(t.colW, w - t.width, t.dotCols);
+    const rowH = spread(t.rowH, h - t.height, t.dotRows);
+    const colX = offsets(colW, x + t.sizing.padding, t.sizing.gapX);
+    const rowY = offsets(rowH, y + t.sizing.padding, t.sizing.gapY);
+    const o = own("id" in scope ? (scope as ModelNode).id : "");
+    o.lanesX.push(x + t.sizing.padding / 2, x + w - t.sizing.padding / 2);
+    o.lanesY.push(y + t.sizing.padding / 2, y + h - t.sizing.padding / 2);
+    for (let i = 0; i + 1 < colW.length; i++) o.lanesX.push(colX[i]! + colW[i]! + t.sizing.gapX / 2);
+    for (let i = 0; i + 1 < rowH.length; i++) o.lanesY.push(rowY[i]! + rowH[i]! + t.sizing.gapY / 2);
+    for (const e of t.matrix.ellipses) {
+      const dot = { x: colX[e.col]! + colW[e.col]! / 2, y: rowY[e.row]! + rowH[e.row]! / 2, dir: e.dir };
+      o.ellipses.push(dot);
+      // Edges avoid the dots like label areas.
+      const [hw, hh] = e.dir === "horizontal" ? [11, 5] : e.dir === "vertical" ? [5, 11] : [9, 9];
+      o.headers.push({ x: dot.x - hw, y: dot.y - hh, w: hw * 2, h: hh * 2 });
+    }
+    for (const child of scope.children) {
+      const p = t.matrix.placements.get(child.id);
+      if (!p) continue;
+      const bx = colX[p.col]!;
+      const by = rowY[p.row]!;
+      const bw = colX[p.col + p.colSpan - 1]! + colW[p.col + p.colSpan - 1]! - bx;
+      const bh = rowY[p.row + p.rowSpan - 1]! + rowH[p.row + p.rowSpan - 1]! - by;
+      parentSizing.set(child.id, t.sizing);
+      if (child.children.length) {
+        // Compound nodes fill their whole area.
+        placeCompound(child, { x: bx, y: by, w: bw, h: bh });
+      } else if (p.cells) {
+        // Non-rectangular span: the outline follows the cells; the label sits in the largest inner rectangle.
+        const shape = buildShape(
+          p.cells.map((c) => ({ row: c.row, col: c.col })),
+          { colX, colW, rowY, rowH },
+        );
+        shapes.set(child.id, shape);
+        boxes.set(child.id, { x: bx, y: by, w: bw, h: bh });
+        labels.set(child.id, wrap(child, shape.labelBox.w - DEFAULTS.labelPadX * 2 - extraW(child)));
+      } else {
+        if (p.colSpan > 1) wide.add(child.id);
+        else wide.delete(child.id);
+        // Leaf nodes fill their whole area, so everything in a row/column shares its size.
+        placeLeaf(child, { x: bx, y: by, w: bw, h: bh });
+      }
+    }
+  };
+
+  const root = tracks(model, null);
+  let titleH = 0;
+  let title: LayoutResult["title"] = null;
+  // Title: node text, 3px larger, then `style title { … }`.
+  const titleBase = { ...theme.styles.agent, fontSize: theme.styles.agent.fontSize + 3 };
+  const titleStyle = model.styles.filter((r) => r.selector === "title").reduce((s, r) => applyAttrs(s, r.attrs), titleBase);
+  if (model.title && titleStyle.display !== "none") {
+    const fontSize = titleStyle.fontSize;
+    // Title gets its own band above the root padding, so routing lanes stay clear of it.
+    titleH = root.sizing.padding + fontSize * 1.2;
+    title = { text: model.title, x: root.sizing.padding, y: root.sizing.padding + fontSize, fontSize, style: titleStyle };
+  }
+  place(model, root, 0, titleH, root.width, root.height);
+  alignNodes();
+  const partitions = placePartitions(model, boxes);
+  const symbols = placeSymbols(model, boxes, styles, labels);
+  // Edges avoid the qualifier inside reified relations.
+  const qualifiers: Box[] = [];
+  for (const [id, sym] of symbols) {
+    if (!model.nodes.get(id)?.flags.includes("reified")) continue;
+    const lines = labels.get(id) ?? [];
+    if (!lines.length || !model.nodes.get(id)!.label) continue;
+    const s = styles.get(id)!;
+    const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
+    const th = lines.length * s.fontSize * DEFAULTS.lineHeight;
+    qualifiers.push({ x: sym.box.x + sym.box.w / 2 - tw / 2, y: sym.labelY - th / 2, w: tw, h: th });
+  }
+  // Only the current contributions of each scope (re-placed compounds replaced theirs).
+  const live = (key: string) => key === "" || boxes.has(key);
+  const lanes = { x: [] as number[], y: [] as number[] };
+  const headers: Box[] = [];
+  const ellipses: LayoutResult["ellipses"] = [];
+  for (const [key, o] of owned) {
+    if (!live(key)) continue;
+    lanes.x.push(...o.lanesX);
+    lanes.y.push(...o.lanesY);
+    headers.push(...o.headers);
+    ellipses.push(...o.ellipses);
+  }
+  headers.push(...outside.values(), ...qualifiers);
+
+  return { width: root.width, height: root.height + titleH, boxes, styles, labels, radii, shapes, lanes, headers, ellipses, tables, title, partitions, symbols };
+}
+
+/** Symbol box, kind and direction of every ER relation node (see `LayoutResult.symbols`). */
+function placeSymbols(model: Model, boxes: Map<string, Box>, styles: Map<string, Style>, labels: Map<string, RichLine[]>): LayoutResult["symbols"] {
+  const out: LayoutResult["symbols"] = new Map();
+  for (const n of model.nodes.values()) {
+    const box = boxes.get(n.id);
+    if (n.kind !== "relation" || !box) continue;
+    const s = styles.get(n.id)!;
+    const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+    const toward = (id: string) => {
+      const b = boxes.get(id);
+      if (!b) return null;
+      const dx = b.x + b.w / 2 - center.x;
+      const dy = b.y + b.h / 2 - center.y;
+      return Math.abs(dx) >= Math.abs(dy) ? { x: Math.sign(dx) || 1, y: 0 } : { x: 0, y: Math.sign(dy) || 1 };
+    };
+    let op: "--" | "->" | "<->" = "--";
+    let dir = { x: 1, y: 0 };
+    if (s.arrow === "both") {
+      // Turned toward the second participant (the double arrow points both ways anyway).
+      op = "<->";
+      const [, second] = relationParticipants(model, n.id);
+      dir = (second && toward(second)) || dir;
+    } else if (s.arrow) {
+      op = "->";
+      dir = toward(s.arrow) ?? dir;
+    }
+    if (!n.flags.includes("reified")) {
+      const d = RELATION.size;
+      out.set(n.id, { box: { x: center.x - d / 2, y: center.y - d / 2, w: d, h: d }, op, dir, labelY: center.y });
+      continue;
+    }
+    // Reified: the qualifier, and below it the symbol (upright when its participant is above/below).
+    const lines = n.label ? (labels.get(n.id) ?? []) : [];
+    const th = lines.length * s.fontSize * DEFAULTS.lineHeight;
+    const [w, h] = dir.x === 0 ? [RELATION.across, RELATION.along] : [RELATION.along, RELATION.across];
+    const total = th + (th ? RELATION.gap : 0) + h;
+    const top = center.y - total / 2;
+    out.set(n.id, { box: { x: center.x - w / 2, y: top + total - h, w, h }, op, dir, labelY: top + th / 2 });
+  }
+  return out;
+}
+
+/**
+ * Triangles of ER partitions (`partition e: a b`): on the side of `e` facing the parts (or
+ * the port's side), several on one side spread along it. Adds a box per triangle to `boxes`
+ * (so edges avoid it) and fixes where its arcs leave: spread over the flat side.
+ */
+function placePartitions(model: Model, boxes: Map<string, Box>): LayoutResult["partitions"] {
+  type Side = "top" | "bottom" | "left" | "right";
+  const out: LayoutResult["partitions"] = [];
+  const sideOf = (i: number): Side | null => {
+    const p = model.partitions[i]!;
+    const e = boxes.get(p.of.id);
+    if (!e) return null;
+    if (p.of.side) return p.of.side;
+    const parts = p.parts.map((q) => boxes.get(q.id)).filter((b): b is Box => !!b);
+    if (!parts.length) return "right";
+    const cx = parts.reduce((a, b) => a + b.x + b.w / 2, 0) / parts.length - (e.x + e.w / 2);
+    const cy = parts.reduce((a, b) => a + b.y + b.h / 2, 0) / parts.length - (e.y + e.h / 2);
+    return Math.abs(cx) >= Math.abs(cy) ? (cx >= 0 ? "right" : "left") : cy >= 0 ? "bottom" : "top";
+  };
+  const sides = model.partitions.map((_, i) => sideOf(i));
+  model.partitions.forEach((p, i) => {
+    const side = sides[i];
+    const e = boxes.get(p.of.id);
+    if (!side || !e) return;
+    // Several triangles on the same side of the same entity set: spread along it.
+    const same = model.partitions.map((q, j) => j).filter((j) => model.partitions[j]!.of.id === p.of.id && sides[j] === side);
+    const f = p.of.offset !== null ? p.of.offset / 100 : (same.indexOf(i) + 1) / (same.length + 1);
+    const { depth, width } = PARTITION;
+    const box: Box =
+      side === "right" ? { x: e.x + e.w, y: e.y + e.h * f - width / 2, w: depth, h: width } :
+      side === "left" ? { x: e.x - depth, y: e.y + e.h * f - width / 2, w: depth, h: width } :
+      side === "bottom" ? { x: e.x + e.w * f - width / 2, y: e.y + e.h, w: width, h: depth } :
+      { x: e.x + e.w * f - width / 2, y: e.y - depth, w: width, h: depth };
+    boxes.set(partitionId(i), box);
+    out.push({ index: i, side, box });
+    // Arcs leave the flat side, spread over it.
+    const arcs = model.edges.filter((x) => x.partition === i);
+    arcs.forEach((x, k) => {
+      x.from.side = side;
+      x.from.offset = arcs.length === 1 ? 50 : 15 + (70 * k) / (arcs.length - 1);
+    });
+  });
+  return out;
+}
+
+/** Spread extra space evenly over the tracks, skipping `fixed` ones unless all are fixed. */
+function spread(sizes: number[], extra: number, fixed: boolean[] = []): number[] {
+  if (extra <= 0 || sizes.length === 0) return sizes;
+  const grows = sizes.map((_, i) => !fixed[i]);
+  const n = grows.filter(Boolean).length;
+  if (n === 0) return sizes.map((s) => s + extra / sizes.length);
+  return sizes.map((s, i) => (grows[i] ? s + extra / n : s));
+}
+
+function offsets(sizes: number[], start: number, gap: number): number[] {
+  const out: number[] = [];
+  let pos = start;
+  for (const s of sizes) {
+    out.push(pos);
+    pos += s + gap;
+  }
+  return out;
+}

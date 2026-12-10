@@ -1,0 +1,29 @@
+diagram fmc-block "Tables"
+
+layout {
+  shop  .  orders
+  .     .  users
+}
+
+agent shop "Shop"
+
+storage orders "Orders" {
+  table {
+    | id  | customer  | total |
+    | --- | :-------: | ----: |
+    | 1   | **Alice** | 12.50 |
+    | 2   | `bob`     | 7.00  |
+    | …   | …         | …     |
+  }
+}
+
+storage users "Users" {
+  label: left
+  table {
+    | alice | admin |
+    | bob   | user  |
+  }
+}
+
+shop -> orders
+shop <- users

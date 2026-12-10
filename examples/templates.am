@@ -1,0 +1,31 @@
+diagram fmc-block "Templates"
+
+layout {
+  .         fleet_management  .
+  studio_1  .                 studio_m
+}
+
+agent fleet_management "Fleet Management"
+
+template studio(node_label) {
+  label: bottom left
+  layout {
+    files  node
+  }
+  storage files "Files"
+  agent node "{node_label}\n(bare metal)" {
+    layout {
+      fleet_agent
+      server
+    }
+    agent fleet_agent "Fleet Agent"
+    agent server      "Game Server"
+  }
+  node <-> files "bind mount"
+}
+
+agent studio_1 "Nodes by Game Studio A" { use studio("Node 1") }
+agent studio_m "Nodes by Game Studio B" { use studio("Node m") }
+
+studio_1.fleet_agent     -R> fleet_management "heartbeat"
+studio_m.fleet_agent.top -R> fleet_management "heartbeat"

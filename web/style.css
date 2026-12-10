@@ -1,0 +1,265 @@
+:root {
+  --fg: #1f2328;
+  --muted: #59636e;
+  --line: #d1d9e0;
+  --bg: #ffffff;
+  --panel: #f6f8fa;
+  --accent: #0969da;
+  --error: #cf222e;
+  --warn: #9a6700;
+  --mono: Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-family: Helvetica, Arial, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  flex-wrap: wrap;
+}
+
+h1 {
+  font-size: 17px;
+  margin: 0 8px 0 0;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.field.small input {
+  width: 4.5em;
+}
+
+.downloads {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+button,
+select,
+input {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+main {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(320px, 42%) 1fr;
+  min-height: 0;
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--line);
+}
+
+.code {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+
+#gutter,
+#source {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+  padding: 10px 8px;
+}
+
+#gutter {
+  color: var(--muted);
+  background: var(--panel);
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+  min-width: 3.5em;
+  border-right: 1px solid var(--line);
+}
+
+#source {
+  flex: 1;
+  border: none;
+  outline: none;
+  resize: none;
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+}
+
+#diagnostics {
+  margin: 0;
+  max-height: 30%;
+  overflow: auto;
+  padding: 8px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  white-space: pre-wrap;
+}
+
+#diagnostics.ok {
+  color: var(--muted);
+}
+
+#diagnostics.error {
+  color: var(--error);
+}
+
+#diagnostics.warning {
+  color: var(--warn);
+}
+
+#diagnostics .jump {
+  cursor: pointer;
+  text-decoration: underline dotted;
+}
+
+.output {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs button {
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  background: var(--panel);
+}
+
+.tabs button.active {
+  background: var(--bg);
+  border-color: var(--line);
+  position: relative;
+  top: 1px;
+}
+
+.pane {
+  display: none;
+  flex: 1;
+  overflow: auto;
+  padding: 16px;
+  margin: 0;
+}
+
+.pane.active {
+  display: block;
+}
+
+#preview.stale svg {
+  opacity: 0.45;
+}
+
+/* Fit to the pane by default; click the preview for the natural size. */
+#preview svg {
+  max-width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+
+#preview.natural svg {
+  max-width: none;
+  cursor: zoom-out;
+}
+
+#ascii {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+#spec {
+  max-width: 920px;
+  line-height: 1.55;
+  font-size: 14px;
+}
+
+#spec pre {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 12.5px;
+}
+
+#spec code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+}
+
+#spec table {
+  border-collapse: collapse;
+  margin: 10px 0;
+}
+
+#spec th,
+#spec td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  vertical-align: top;
+}
+
+#spec .try {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: 12px;
+  padding: 2px 8px;
+}

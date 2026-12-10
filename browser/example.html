@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>archimatrix in a web page</title>
+    <style>
+      body { font: 15px/1.5 Helvetica, Arial, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; color: #1f2328; }
+      code, textarea { font-family: Menlo, Consolas, monospace; }
+      textarea { width: 100%; height: 9em; font-size: 13px; }
+    </style>
+    <!-- The whole library: no other files needed. -->
+    <script src="archimatrix.min.js"></script>
+  </head>
+  <body>
+    <h1>archimatrix in a web page</h1>
+
+    <h2>Block diagram in a <code>&lt;pre class="archimatrix"&gt;</code></h2>
+    <pre class="archimatrix">
+      diagram fmc-block "Web Shop"
+
+      layout {
+        customer  .  shop
+        .         .  orders
+      }
+
+      agent   customer "Customer" human
+      agent   shop     "Shop"
+      storage orders   "Orders"
+
+      customer -R> shop "HTTP"
+      shop     <-> orders
+    </pre>
+
+    <h2>State diagram as a Markdown code block (<code>language-archimatrix</code>)</h2>
+    <pre><code class="language-archimatrix">diagram fmc-state
+style title { display: none }
+
+layout {
+  idle  running  done
+}
+
+state idle    "Idle" { start: true }
+state running "Running"
+state done    "Done"
+
+idle    -> running "start"
+running -> running "tick"
+running -> done    "finish"
+</code></pre>
+
+    <h2>Errors are shown in place</h2>
+    <div class="archimatrix">
+      diagram fmc-block
+      agent a
+      a -> b
+    </div>
+
+    <h2>Render on demand</h2>
+    <textarea id="src">diagram fmc-block
+layout {
+  a b
+}
+agent a "Client"
+agent b "Server"
+a -R> b "request"</textarea>
+    <p><button id="go">Render</button></p>
+    <div id="out"></div>
+    <script>
+      document.getElementById("go").onclick = () =>
+        archimatrix.renderTo(document.getElementById("out"), document.getElementById("src").value);
+    </script>
+  </body>
+</html>

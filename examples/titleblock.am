@@ -1,0 +1,36 @@
+diagram fmc-block "Web Shop (with title block)"
+
+// The matrix: each word is one cell, repeated ids span, "." is empty.
+layout {
+  browser  .  server   server
+  .        .  backend  backend
+  cache    .  db       .
+}
+
+agent   browser "Web Browser" human
+agent   server  "Web Server" stacked
+storage db      "Orders DB"
+storage cache   "Cache" { fill: #eef3ff }
+
+agent backend "Backend" {
+  layout {
+    worker
+  }
+  agent worker "Worker"
+}
+
+browser -R> server "HTTP"  // request/response channel
+server  ->  db             // write access
+server  <-  cache          // read access
+server  -o- worker         // channel
+
+style agent { fill: #ffffff; stroke: #222222; font: "Inter" 12 }
+sizing { cell 160x80 gap 60 40 }
+
+titleblock {
+  project: Web Shop Platform
+  description: Order flow between browser, web server and storage. **Simplified** view.
+  company: ACME Corp.
+  creator: J. Smith; reviewer: J. Doe
+  date: 2026-12-09; version: 1.10
+}

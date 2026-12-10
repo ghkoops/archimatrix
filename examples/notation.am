@@ -1,0 +1,31 @@
+diagram fmc-block "FMC notation"
+
+// One row per element of the FMC block diagram reference sheet.
+layout {
+  a1  .  s1
+  a2  .  s2
+  a3  .  s3
+  b1  .  b2
+  c1  .  c2
+  h   .  .
+}
+
+agent   a1 "A"
+agent   a2 "A"
+agent   a3 "A"
+storage s1 "S"
+storage s2 "S"
+storage s3 "S"
+agent   b1 "A1"
+agent   b2 "A2"
+agent   c1 "A1"
+agent   c2 "A2"
+agent   h  "Admin" human
+
+a1 <-  s1 "read"
+a2 ->  s2 "write"
+a3 <-> s3 "modify"
+b1 -o- b2
+c1 -R> c2 "HTTP"
+
+sizing { cell 90x44 gap 110 24 }

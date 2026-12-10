@@ -1,0 +1,351 @@
+import type { Attr, AttrValue, StyleRule } from "../syntax/ast.js";
+import { warning, type Diagnostic } from "../diagnostics.js";
+
+export type LabelSide = "top" | "bottom" | "left" | "right" | "center";
+export type LabelAlign = "start" | "center" | "end";
+export type AlignSide = "top" | "bottom" | "left" | "right" | "center" | "middle";
+const ALIGN_SIDES = new Set<string>(["top", "bottom", "left", "right", "center", "middle"]);
+
+export interface Style {
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+  color: string;
+  fontFamily: string;
+  fontSize: number;
+  /** Height of the human-agent stick figure in px. */
+  humanSize: number;
+  /**
+   * Corner radius. Edges: rounded bends (default 8). Nodes: null = default shape
+   * (storages rounded as far as possible, agents angular); a number overrides it.
+   */
+  cornerRadius: number | null;
+  /** Where the node label sits (`label: top center`); null = default for the node kind. */
+  labelSide: LabelSide | null;
+  labelAlign: LabelAlign | null;
+  /** Storages with a table: where the table sits in the space the label leaves (null = default). */
+  tableX: "left" | "center" | "right" | null;
+  tableY: "top" | "center" | "bottom" | null;
+  /** `-R>` edges: side of the channel circle the R marker goes on; null = automatic. */
+  rMarker: "top" | "bottom" | "left" | "right" | null;
+  /** Edges: where the channel/label sits on the path (`channel-at: bend 2`); null = automatic. */
+  channelAt: { at: "start" | "middle" | "end" | "bend"; n: number } | null;
+  /** Edges: id of a node or named edge to line the channel/label up with. */
+  align: string | null;
+  /**
+   * Nodes: node to align each box side with (`align: <node> <sides…>`, `align-top: <node>`, …);
+   * `center` / `middle`: line up the horizontal / vertical center, keeping the box's size.
+   */
+  alignTo: Partial<Record<AlignSide, string>>;
+  /** Nodes: `align` was given without sides (an error on nodes). */
+  alignNoSides: boolean;
+  /** State diagram states: rounded box (default) or circle. */
+  shape: "rounded" | "circle";
+  /** State diagram states: start state (drawn with a second, thinner outline inside). */
+  start: boolean;
+  /** Petri net places: capacity (`capacity: 5`, `capacity: inf`); null = 1. */
+  capacity: number | "inf" | null;
+  /** Petri net arcs: weight (`weight: 2`), drawn as `[2]`; null = 1. */
+  weight: number | null;
+  /** ER relation nodes: `arrow: <participant>` (1:n, arrow toward it), `arrow: both` (1:1); null = n:m. */
+  arrow: string | null;
+  /** ER arcs: cardinality range and role at the `from` / `to` end (`card-from: 0..n`). */
+  cardFrom: string | null;
+  cardTo: string | null;
+  roleFrom: string | null;
+  roleTo: string | null;
+  /** Title only: `display: none` hides it (it stays the SVG `<title>` and the title block's name). */
+  display: "block" | "none";
+}
+
+/** `partition`: arcs and triangle of ER partitions (falls back to the edge style). */
+export type StyleTarget =
+  | "agent"
+  | "storage"
+  | "state"
+  | "entity"
+  | "relation"
+  | "transition"
+  | "place"
+  | "nop"
+  | "lane"
+  | "edge"
+  | "partition";
+
+export interface Theme {
+  background: string;
+  /** Per node kind and for edges; missing `state` / `entity` / `relation` fall back to `storage`. */
+  styles: Record<"agent" | "storage" | "edge", Style> &
+    Partial<Record<"state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane", Style>>;
+}
+
+const base: Style = {
+  fill: "#ffffff",
+  stroke: "#1f2328",
+  strokeWidth: 1.5,
+  color: "#1f2328",
+  fontFamily: "Helvetica, Arial, sans-serif",
+  fontSize: 13,
+  humanSize: 40,
+  cornerRadius: null,
+  labelSide: null,
+  labelAlign: null,
+  align: null,
+  channelAt: null,
+  rMarker: null,
+  alignTo: {},
+  alignNoSides: false,
+  tableX: null,
+  tableY: null,
+  shape: "rounded",
+  start: false,
+  display: "block",
+  arrow: null,
+  capacity: null,
+  weight: null,
+  cardFrom: null,
+  cardTo: null,
+  roleFrom: null,
+  roleTo: null,
+};
+
+export const defaultTheme: Theme = {
+  background: "#ffffff",
+  styles: {
+    // FMC: node outlines are drawn clearly heavier than connections.
+    agent: { ...base, strokeWidth: 2 },
+    storage: { ...base, strokeWidth: 2 },
+    // State diagrams: states are passive nodes like storages.
+    state: { ...base, strokeWidth: 2 },
+    // ER diagrams: entity sets and relations are passive (value) structures.
+    entity: { ...base, strokeWidth: 2 },
+    relation: { ...base, strokeWidth: 1.5 },
+    // Petri nets: small, light elements.
+    transition: { ...base, strokeWidth: 1.5, fontSize: 12 },
+    // FMC places have a heavy outline (like the reference sheets).
+    place: { ...base, strokeWidth: 2.25, fontSize: 11 },
+    nop: { ...base, strokeWidth: 1.5 },
+    lane: { ...base, strokeWidth: 1.2 },
+    // Edge labels are smaller than node labels.
+    edge: { ...base, strokeWidth: 1, fontSize: 10, cornerRadius: 8 },
+  },
+};
+
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "r-marker", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
+const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
+const LABEL_ALIGNS = new Set(["start", "center", "end"]);
+
+/** Apply attributes onto a style. Unknown keys produce warnings. */
+export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic[]): Style {
+  const s = { ...style };
+  for (const a of attrs) {
+    const first = a.values[0];
+    if (!KNOWN.has(a.key)) {
+      diagnostics?.push(warning(`Unknown attribute "${a.key}"`, a.loc));
+      continue;
+    }
+    switch (a.key) {
+      case "fill":
+        s.fill = String(first);
+        break;
+      case "stroke":
+        s.stroke = String(first);
+        break;
+      case "stroke-width":
+        s.strokeWidth = toNumber(first, s.strokeWidth);
+        break;
+      case "color":
+        s.color = String(first);
+        break;
+      case "font-size":
+        s.fontSize = toNumber(first, s.fontSize);
+        break;
+      case "human-size":
+        s.humanSize = toNumber(first, s.humanSize);
+        break;
+      case "corner-radius":
+        s.cornerRadius = Math.max(0, toNumber(first, s.cornerRadius ?? 0));
+        break;
+      case "label": {
+        // label: <top|bottom|left|right|center> [start|center|end]
+        // The alignment may also be a direction across the side: `bottom left`, `right top`.
+        const [side, raw] = a.values.map(String);
+        const horizontalSide = side === "top" || side === "bottom" || side === "center";
+        const across: Record<string, LabelAlign> = horizontalSide ? { left: "start", right: "end" } : { top: "start", bottom: "end" };
+        const align = raw !== undefined ? (across[raw] ?? raw) : undefined;
+        if (!side || !LABEL_SIDES.has(side) || (align !== undefined && !LABEL_ALIGNS.has(align)) || a.values.length > 2) {
+          const dirs = horizontalSide ? "left|right" : "top|bottom";
+          diagnostics?.push(
+            warning(
+              `Invalid label position "${a.values.join(" ")}" (expected: top|bottom|left|right|center [start|center|end|${side && LABEL_SIDES.has(side) ? dirs : "left|right|top|bottom"}])`,
+              a.loc,
+            ),
+          );
+          break;
+        }
+        s.labelSide = side as LabelSide;
+        // No alignment given: the default for the side (nodes: center; edges: towards the line).
+        s.labelAlign = (align as LabelAlign | undefined) ?? null;
+        break;
+      }
+      case "align":
+        // Edges: align: <id>. Nodes: align: <id> <top|bottom|left|right …>.
+        s.align = String(first);
+        s.alignTo = { ...s.alignTo };
+        s.alignNoSides = a.values.length < 2;
+        for (const side of a.values.slice(1).map(String)) {
+          if (ALIGN_SIDES.has(side)) s.alignTo[side as AlignSide] = String(first);
+          else diagnostics?.push(warning(`Invalid side "${side}" in align (expected: top|bottom|left|right|center|middle)`, a.loc));
+        }
+        break;
+      case "r-marker": {
+        const side = String(first);
+        if (!["top", "bottom", "left", "right"].includes(side) || a.values.length > 1) {
+          diagnostics?.push(warning(`Invalid r-marker "${a.values.join(" ")}" (expected: top|bottom|left|right)`, a.loc));
+          break;
+        }
+        s.rMarker = side as Style["rMarker"];
+        break;
+      }
+      case "channel-at": {
+        // channel-at: start | middle | end | bend [n]
+        const [at, n] = a.values;
+        const nth = n === undefined ? 1 : Number(n);
+        if (!["start", "middle", "end", "bend"].includes(String(at)) || (n !== undefined && (at !== "bend" || !Number.isInteger(nth) || nth < 1))) {
+          diagnostics?.push(warning(`Invalid channel-at "${a.values.join(" ")}" (expected: start|middle|end|bend [n])`, a.loc));
+          break;
+        }
+        s.channelAt = { at: at as "start" | "middle" | "end" | "bend", n: nth };
+        break;
+      }
+      case "align-top":
+      case "align-bottom":
+      case "align-left":
+      case "align-right":
+      case "align-center":
+      case "align-middle":
+        // Longhand per side, so different sides can follow different nodes.
+        s.alignTo = { ...s.alignTo, [a.key.slice("align-".length)]: String(first) };
+        break;
+      case "table-align": {
+        // table-align: one or two of left|right|top|bottom|center, in any order (`bottom left`).
+        const words = a.values.map(String);
+        let x: Style["tableX"] = null;
+        let y: Style["tableY"] = null;
+        let ok = words.length >= 1 && words.length <= 2;
+        for (const w of words) {
+          if ((w === "left" || w === "right") && x === null) x = w;
+          else if ((w === "top" || w === "bottom") && y === null) y = w;
+          else if (w !== "center") ok = false;
+        }
+        if (!ok) {
+          diagnostics?.push(warning(`Invalid table-align "${words.join(" ")}" (expected: left|center|right and/or top|center|bottom)`, a.loc));
+          break;
+        }
+        // An axis not given is centered: `left` = left, vertically centered.
+        s.tableX = x ?? "center";
+        s.tableY = y ?? "center";
+        break;
+      }
+      case "shape": {
+        const v = String(first);
+        if ((v !== "rounded" && v !== "circle") || a.values.length > 1) {
+          diagnostics?.push(warning(`Invalid shape "${a.values.join(" ")}" (expected: rounded|circle)`, a.loc));
+          break;
+        }
+        s.shape = v;
+        break;
+      }
+      case "capacity": {
+        const v = String(first);
+        const n = Number(v);
+        if (v === "inf" || v === "infinite" || v === "∞") s.capacity = "inf";
+        else if (Number.isInteger(n) && n >= 1) s.capacity = n === 1 ? null : n;
+        else diagnostics?.push(warning(`Invalid capacity "${a.values.join(" ")}" (expected: a number ≥ 1 or inf)`, a.loc));
+        break;
+      }
+      case "weight": {
+        const n = Number(first);
+        if (Number.isInteger(n) && n >= 1) s.weight = n === 1 ? null : n;
+        else diagnostics?.push(warning(`Invalid weight "${a.values.join(" ")}" (expected: a number ≥ 1)`, a.loc));
+        break;
+      }
+      case "arrow":
+        s.arrow = a.values.length === 1 ? String(first) : null;
+        if (a.values.length !== 1) diagnostics?.push(warning(`Invalid arrow "${a.values.join(" ")}" (expected: <participant id> or both)`, a.loc));
+        break;
+      case "card-from":
+      case "card-to":
+      case "role-from":
+      case "role-to": {
+        const v = a.values.join(" ");
+        if (a.key === "card-from") s.cardFrom = v;
+        if (a.key === "card-to") s.cardTo = v;
+        if (a.key === "role-from") s.roleFrom = v;
+        if (a.key === "role-to") s.roleTo = v;
+        break;
+      }
+      case "display": {
+        const v = String(first);
+        if ((v !== "none" && v !== "block") || a.values.length > 1) {
+          diagnostics?.push(warning(`Invalid display "${a.values.join(" ")}" (expected: none|block)`, a.loc));
+          break;
+        }
+        s.display = v;
+        break;
+      }
+      case "start": {
+        // start: true|false (also yes|no|on|off)
+        const v = String(first);
+        if (["true", "yes", "on"].includes(v)) s.start = true;
+        else if (["false", "no", "off"].includes(v)) s.start = false;
+        else diagnostics?.push(warning(`Invalid start "${a.values.join(" ")}" (expected: true|false)`, a.loc));
+        break;
+      }
+      case "font-family":
+        s.fontFamily = a.values.join(" ");
+        break;
+      case "font": {
+        // font: "Family" 12   |   font: 12   |   font: "Family"
+        const size = a.values.find((v) => typeof v === "number");
+        const family = a.values.filter((v) => typeof v !== "number").join(" ");
+        if (size !== undefined) s.fontSize = size as number;
+        if (family) s.fontFamily = family;
+        break;
+      }
+    }
+  }
+  return s;
+}
+
+function toNumber(v: AttrValue | undefined, fallback: number): number {
+  const n = typeof v === "number" ? v : parseFloat(String(v));
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** Cascade: theme < `style <kind>` < `style .class` (in the element's class order) < `style <id>` < inline. */
+export function resolveStyle(
+  theme: Theme,
+  rules: StyleRule[],
+  target: StyleTarget,
+  id: string | null,
+  classes: string[],
+  inline: Attr[],
+  diagnostics?: Diagnostic[],
+): Style {
+  let s = target === "partition" ? theme.styles.edge : (theme.styles[target] ?? theme.styles.storage);
+  for (const r of rules) if (r.selector === target) s = applyAttrs(s, r.attrs, diagnostics);
+  for (const c of classes) {
+    for (const r of rules) {
+      if (typeof r.selector === "object" && "class" in r.selector && r.selector.class === c) {
+        s = applyAttrs(s, r.attrs, diagnostics);
+      }
+    }
+  }
+  if (id !== null) {
+    for (const r of rules) {
+      if (typeof r.selector === "object" && "id" in r.selector && r.selector.id === id) s = applyAttrs(s, r.attrs, diagnostics);
+    }
+  }
+  return applyAttrs(s, inline, diagnostics);
+}

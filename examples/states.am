@@ -1,0 +1,28 @@
+diagram fmc-state "Order Lifecycle"
+
+layout {
+  created    paid  shipped  delivered
+  cancelled  .     .        done
+}
+
+// Shape for all states: rounded (default) or circle
+style state { shape: rounded }
+style .start { start: true }
+
+state created   "Created" .start             // start state: second, thinner outline inside
+state paid      "Paid"
+state shipped   "Shipped" { shape: circle }
+state delivered "Delivered"
+state cancelled "Cancelled" .err
+state done      "Done"
+
+created   -> paid "payment\nreceived"
+paid      -> created "payment\nreversed"
+created   -> cancelled "timeout 30 min"
+paid      -> shipped "label printed"
+shipped   -> shipped "tracking update"
+shipped   -> delivered "handed over"
+delivered -> done
+cancelled -> done "refund issued"
+
+style .err { stroke: #cf222e }

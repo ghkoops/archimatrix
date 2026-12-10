@@ -1,0 +1,91 @@
+{
+  "name": "archimatrix",
+  "version": "0.1.0",
+  "description": "Render .am text diagrams (FMC diagrams like block, petri nets and er diagram as well as state diagrams) to SVG or PNG with precise matrix layout",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "unpkg": "./dist/browser/archimatrix.min.js",
+  "jsdelivr": "./dist/browser/archimatrix.min.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./png": {
+      "types": "./dist/png.d.ts",
+      "import": "./dist/png.js",
+      "require": "./dist/png.cjs"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js",
+      "require": "./dist/browser.cjs"
+    },
+    "./browser.min.js": "./dist/browser/archimatrix.min.js",
+    "./browser.esm.min.js": "./dist/browser/archimatrix.esm.min.js"
+  },
+  "bin": {
+    "archimatrix": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "docs"
+  ],
+  "scripts": {
+    "gen": "peggy --format es --dts -o src/syntax/generated/parser.js src/syntax/am.peggy",
+    "build": "npm run gen && tsup && node scripts/build-browser.mjs",
+    "build:browser": "npm run gen && node scripts/build-browser.mjs",
+    "test": "npm run gen && vitest run",
+    "typecheck": "npm run gen && tsc --noEmit",
+    "web:build": "npm run gen && node web/build.mjs",
+    "web:serve": "node web/server.mjs",
+    "web": "npm run web:build && npm run web:serve",
+    "docker:build": "DOCKER_BUILDKIT=0 docker build -t archimatrix-editor .",
+    "docker:run": "docker run --rm -p 8080:8080 archimatrix-editor",
+    "docker": "npm run docker:build && npm run docker:run"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ghkoops/archimatrix.git"
+  },
+  "homepage": "https://ghkoops.github.io/archimatrix/",
+  "bugs": {
+    "url": "https://github.com/ghkoops/archimatrix/issues"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "marked": "^18.4.1",
+    "peggy": "^5.1.1",
+    "tsup": "^9.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@oclif/core": "^5.1.17",
+    "@oclif/plugin-autocomplete": "^4.0.6",
+    "@oclif/plugin-help": "^7.0.12",
+    "@resvg/resvg-js": "^2.6.2"
+  },
+  "oclif": {
+    "bin": "archimatrix",
+    "dirname": "archimatrix",
+    "topicSeparator": " ",
+    "commands": {
+      "strategy": "explicit",
+      "target": "./dist/commands.js",
+      "identifier": "COMMANDS"
+    },
+    "plugins": [
+      "@oclif/plugin-help",
+      "@oclif/plugin-autocomplete"
+    ]
+  }
+}

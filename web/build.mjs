@@ -1,0 +1,37 @@
+// Build the live editor into web/dist: bundles web/src/main.ts (with the archimatrix
+// library) for the browser and copies the page, styles, examples and spec.
+import { build } from "esbuild";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const web = dirname(fileURLToPath(import.meta.url));
+const root = join(web, "..");
+const out = join(web, "dist");
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+
+await build({
+  entryPoints: [join(web, "src/main.ts")],
+  bundle: true,
+  minify: true,
+  sourcemap: true,
+  format: "iife",
+  target: "es2022",
+  platform: "browser",
+  outfile: join(out, "app.js"),
+});
+
+for (const f of ["index.html", "style.css"]) copyFileSync(join(web, f), join(out, f));
+
+// Examples: every examples/*.am, simplest first.
+const order = ["notation", "webshop", "states", "er", "petri", "tables", "templates", "titleblock", "all-elements"];
+const examples = readdirSync(join(root, "examples"))
+  .filter((f) => f.endsWith(".am"))
+  .map((f) => ({ name: basename(f, ".am"), source: readFileSync(join(root, "examples", f), "utf8") }))
+  .sort((a, b) => (order.indexOf(a.name) + 1 || 99) - (order.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
+writeFileSync(join(out, "examples.json"), JSON.stringify(examples));
+copyFileSync(join(root, "docs/spec.md"), join(out, "spec.md"));
+
+console.log(`web/dist: app.js, ${examples.length} examples, spec`);

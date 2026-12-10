@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>archimatrix editor</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>archimatrix</h1>
+      <label class="field">
+        Example
+        <select id="examples"></select>
+      </label>
+      <button id="format" title="Pretty-print the source (Ctrl/Cmd+Shift+F)">Format</button>
+      <span class="spacer"></span>
+      <span class="downloads">
+        Download
+        <button data-download="am">.am</button>
+        <button data-download="svg">SVG</button>
+        <button data-download="png">PNG</button>
+        <label class="field small" title="PNG scale factor">
+          ×
+          <input id="scale" type="number" min="0.25" max="8" step="0.25" value="2" />
+        </label>
+        <button data-download="txt">ASCII</button>
+      </span>
+    </header>
+
+    <main>
+      <section class="editor">
+        <div class="code">
+          <pre id="gutter" aria-hidden="true"></pre>
+          <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+        </div>
+        <pre id="diagnostics" class="ok">Ready.</pre>
+      </section>
+
+      <section class="output">
+        <nav class="tabs">
+          <button data-tab="preview" class="active">Preview</button>
+          <button data-tab="ascii">ASCII</button>
+          <button data-tab="spec">Spec</button>
+        </nav>
+        <div id="preview" class="pane active"></div>
+        <pre id="ascii" class="pane"></pre>
+        <article id="spec" class="pane"></article>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>

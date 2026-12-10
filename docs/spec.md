@@ -1,0 +1,529 @@
+# The `.am` language
+
+An `.am` file describes one diagram. Its distinguishing feature is the **layout matrix**: you draw where things go, as text, and the renderer keeps that arrangement exactly.
+
+The formal grammar is [`src/syntax/am.peggy`](../src/syntax/am.peggy) (Peggy PEG). This document explains the semantics.
+
+## Example
+
+```
+diagram fmc-block "Web Shop"
+
+layout {
+  browser  .  server   server
+  .        .  backend  backend
+  cache    .  db       .
+}
+
+agent    browser "Web Browser" human
+agent    server  "Web Server"  stacked
+storage  db      "Orders DB"
+storage  cache   "Cache"       { fill: #eef3ff }
+
+agent backend "Backend" {
+  layout {
+    worker
+  }
+  agent worker "Worker"
+}
+
+browser -R> server "HTTP"   // request/response channel
+server  ->  db              // write access
+server  <-  cache           // read access
+server  -o- worker          // channel
+
+style agent { font: "Inter" 12 }
+sizing { cell 160x80  gap 60 40 }
+```
+
+## Lexical rules
+
+- Comments: `//` to end of line.
+- Identifiers: `[A-Za-z_][A-Za-z0-9_]*`. Hyphens are not allowed, so `a->b` parses without spaces.
+- Reserved words (not usable as ids): `diagram agent storage layout sizing style template use titleblock`.
+- Qualified ids `a.b` address nodes inside template instances (see [Templates](#templates)).
+- Strings: `"..."`, with `\"`, `\\` and `\n` (line break) escapes.
+- A statement must stay on one line. Multi-line content is only allowed inside `{ }`.
+
+## Header
+
+```
+diagram <type> ["Title"]
+```
+
+The header must be the first statement. `<type>` selects the diagram type: `fmc-block` (block diagrams), `fmc-state` (state diagrams, see [State diagrams](#state-diagrams-fmc-state)) `fmc-er` (entity relationship diagrams, see [ER diagrams](#er-diagrams-fmc-er)) or `fmc-petri` (Petri nets, see [Petri nets](#petri-nets-fmc-petri)). The optional title is drawn top-left and is also emitted as the SVG `<title>`. To keep the title (SVG `<title>`, title block name) but not draw it:
+
+```
+style title { display: none }
+```
+
+`style title { … }` also takes `color`, `font`, `font-size` and `font-family` (default: node text, 3px larger, bold). Other attributes give a warning; `display` anywhere else too. A node named `title` is still styled with `style title`.
+
+## Layout matrix
+
+```
+layout {
+  a  .  b  b
+  c  c  b  b
+}
+```
+
+- One line per matrix row. Cells are separated by whitespace.
+- Each cell is an id, `.` (empty) or `...` (ellipsis: three dots for "more of the same", e.g. `server_1 ... server_n`). The dots run horizontally, vertically when nodes sit above/below and none beside, or diagonally (`⋱` / `⋰`) when the only neighbouring nodes are diagonal, e.g. `node_1 . / . ... / . . node_m` (three rows) for dots from `node_1` down to `node_m`. A column or row that holds a `...` and otherwise only `.` cells or nodes spanning other tracks is narrow by default (20px) and doesn't take extra space; edges avoid the dots.
+- Repeating an id across cells makes it span them. The cells can form any shape (rectangle, L, T, U, …) as long as they are connected side by side. Diagonal-only contact or separate groups are errors.
+- A non-rectangular node is drawn as the outline of its cells, with the gaps between them filled in. Storages get rounded corners. The label is centered in the largest rectangle inside the shape, and edges attach at the center of the outline on each side.
+- Nodes with children must occupy a rectangle.
+- All rows must have the same number of cells.
+- Every node declared in a scope must appear in that scope's layout, and every id in the layout must be declared in that scope.
+- A scope without a `layout` places its children in one row, in declaration order.
+- `}` must be on its own line.
+
+### Scopes and nesting
+
+The diagram is the root scope. A node with a `{ }` block containing child nodes is a scope of its own, with its own `layout`. It is drawn as a compound box with its label at the top (see the `label` attribute), and its children laid out inside:
+
+```
+agent backend "Backend" {
+  layout {
+    api  queue
+  }
+  agent   api   "API"
+  storage queue "Queue"
+}
+```
+
+Nesting is the only grouping mechanism. Ids are unique across the whole file, so edges can connect nodes in different scopes.
+
+### Sizing
+
+```
+sizing { cell 160x80  gap 60 40  columns 120 200  rows 60  padding 24 }
+```
+
+| property | meaning | default |
+|---|---|---|
+| `cell W x H` | default size of one matrix cell | `140x70` |
+| `gap X [Y]` | space between columns / rows | `60 50` |
+| `columns w1 w2 …` | per-column widths (rest use `cell`) | – |
+| `rows h1 h2 …` | per-row heights (rest use `cell`) | – |
+| `padding P` | space around the scope's content | root `24`, nested `16` |
+
+Nested scopes inherit `cell` and `gap` from their parent. All sizes are minimums: a track grows when a label or nested scope needs more room. Extra space in a compound node is spread evenly over its tracks.
+
+A leaf node keeps the nominal size of its span and is centered in its area. A row stretched by a large neighbour therefore does not stretch the node. Compound nodes fill their whole area.
+
+## Nodes
+
+```
+agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class …] [{ … }]
+storage <id> ["Label"] [stacked] [variant] [.class …] [{ … }]
+```
+
+A storage block may contain a `table { }` (see [Tables](#tables)).
+
+The label defaults to the id.
+
+| flag | rendering | FMC meaning |
+|---|---|---|
+| `human [left\|right\|top\|bottom]` | stick figure next to the label on the given side; default `top` (`left` on compound nodes); agents only | human agent |
+| `stacked` | second outline offset behind the box | multiple instances |
+| `variant` | dashed outline | structure variance |
+
+FMC shapes (following the [FMC block diagram reference sheet](https://www.fmc-modeling.org/notation_reference)):
+- agent: angular rectangle
+- storage: pill (fully rounded ends); edges end on the rounded outline
+- outlines of agents, storages and channel circles are heavier (`2`) than connections (`1`)
+
+### Tables
+
+A storage can show a table, written as a Markdown table inside `table { }`. One row per line, `}` on its own line:
+
+```
+storage orders "Orders" {
+  table {
+    | id  | customer  | total |
+    | --- | :-------: | ----: |
+    | 1   | **Alice** | 12.50 |
+    | …   | …         | …     |
+  }
+}
+```
+
+- A separator line (`| --- |`) right after the first row makes that row the header (bold, tinted). Without one there is no header; a separator anywhere else is an error.
+- Separator cells set column alignment: `:--` left (default), `:-:` center, `--:` right.
+- Cells support inline Markdown (bold, italic, `` `code` ``). Write `\|` for a literal pipe. Rows are taken verbatim: `//` inside a row is cell text, not a comment.
+- Rows may have different numbers of cells; missing cells are empty.
+- Only leaf storages can have a table (not agents, not storages with child nodes).
+- The label goes above the table (`label: left|right|bottom …` moves it); the storage grows to fit both. Its corners are rounded only as far as the table stays inside the outline (`corner-radius` overrides).
+- `table-align: <left|center|right> <top|center|bottom>` (one or both, any order; a missing axis is centered) places the table in the space the label leaves, e.g. `table-align: bottom right`. Default: horizontally centered, just below a top label.
+- Cell text is 2px smaller than the node's font size.
+- `format` pads the cells into aligned columns.
+
+## Edges
+
+```
+<from>[.side] <op> <to>[.side] ["label"] [#name] [.class …] [{ attrs }]
+```
+
+`.side` (`top|bottom|left|right`) fixes where the edge attaches: the side's center, or a position along it with `_<percent>`, e.g. `a.bottom_25`, `a.bottom_50`, `a.bottom_75` for three connection points (left→right on top/bottom, top→bottom on left/right; 0–100). A straight line is used when the other node lies across from that point.
+
+`#name` names the edge so other edges can refer to it (`align: name`) and `style name { … }` can style it. Edge names share the id namespace with nodes.
+
+| op | name | endpoints | drawn as |
+|---|---|---|---|
+| `->`  | write access   | agent / storage | arrow to `to` |
+| `<-`  | read access    | agent / storage | arrow to `from` |
+| `<->` | modify access  | agent / storage | two directed edges in opposite directions (two arcs when straight, two parallel lines when bent) |
+| `-o-` | channel        | agent / agent   | line with a small circle |
+| `-R>` | request/response channel | agent / agent | circle plus a small `R▶` beside it; the triangle points from requester (`from`) to responder (`to`) |
+| `<R-` | request/response channel, reversed | agent / agent | `a <R- b` is the same as `b -R> a` |
+
+Access edges need exactly one agent and one storage, in either order. Channels need two agents. `-r>` and `<r-` are accepted as `-R>` and `<R-`; `format` writes them in uppercase.
+
+### Routing
+
+Edges are orthogonal and attach at the **center of a node side** (top, right, bottom or left). One exception: when two nodes face each other and the center of the narrower node's side lies within the wider node's side (for example, a node above a wide node that spans several columns), the edge runs straight at the narrower node's center. A `<->` may also run straight through the middle of any overlap, so its lens is always symmetric. The router tries every combination of sides and joins the two centers with:
+- a straight line;
+- an L;
+- a Z, or a U-shaped detour, through the grid gaps.
+
+It picks the path that crosses no boxes, then the one with the fewest overlaps with other edges and box borders, the fewest crossings and bends, and the shortest length. Edges that can be drawn straight or with few bends are routed first, so they get first pick of the side centers.
+
+An explicit side pins that end of the edge. The other end is still chosen automatically:
+
+```
+renderer.right <-> config.bottom
+a.bottom -> b
+```
+
+If several edges compete for the same side of a node, some of them have to take a detour. To avoid that, rearrange the matrix or pin the sides yourself.
+
+Channel circles and labels sit in the middle of the longest stretch of the path that crosses no box border. Parallel edges crossing the same gap line up: their channels and labels get the same height (vertical edges) or x position (horizontal edges), as long as each still fits between the borders. Use `align` (see Styling) to choose explicitly.
+
+## Title block
+
+A blueprint-style title block, in the lower right corner by default:
+
+```
+titleblock {
+  project: Fleet Management
+  diagram: System overview          // default: the diagram title
+  description: Agents, storages and channels of the fleet setup.
+  company: ACME Corp.
+  creator: J. Smith; reviewer: J. Doe
+  date: 2026-12-09; version: 1.10
+  position: bottom right            // top|bottom and/or left|right
+  frame: on                         // on (default) | off
+}
+```
+
+- Fields: `project`, `diagram`, `description`, `company`, `creator`, `reviewer`, `date`, `version`. Empty fields are left out. Values are taken as written up to `;`, a line break or `//` (runs of spaces become one); use a `"string"` for text containing `;`. Markdown works as in labels; the description wraps.
+- Layout: project (bold), diagram, description on their own rows; company · creator · reviewer; date · version. Each cell has a small caption.
+- `frame: on` draws a border around the whole drawing, with the title block in its corner. `frame: off` draws only the block.
+- If the corner holds part of the diagram (a node, an edge, a label), the drawing grows (down for a bottom block, up for a top one), so the block never covers anything.
+- At most one title block, at the top level. Unknown fields give a warning.
+
+## Templates
+
+A template is a reusable node body. Define it at the top level, then `use` it inside any node block:
+
+```
+template studio(node_label, os = "Linux") {
+  label: bottom left
+  layout {
+    files  node
+  }
+  storage files "Files"
+  agent node "{node_label}\n({os})" {
+    layout {
+      fleet_agent
+    }
+    agent fleet_agent "Fleet Agent"
+  }
+  node <-> files "bind mount"
+}
+
+agent studio_1 "Studio A" { use studio("Node 1") }
+agent studio_m "Studio B" { use studio("Node m", "Windows") }
+
+studio_1.fleet_agent -R> fleet_management "heartbeat"
+```
+
+- `use name("arg", …)` inserts the template's body at that point, as if written there: layout, nodes, edges, attributes, tables, styles, and further `use`s. Attributes written after it override the template's.
+- Parameters are filled in by position; a parameter with `= "default"` may be left out. `{name}` in any string (labels, edge labels, table cells, attribute values) is replaced; other `{…}` stays as written.
+- Ids declared in a template are scoped to the instance: `files` in `studio_1` becomes `studio_1.files`. Inside the template, plain ids refer to its own nodes (ids it doesn't declare refer to the diagram's). From outside, use the qualified id in edges, `align` and `style`: `studio_1.fleet_agent`, `studio_1.fleet_agent.top` (port).
+- Edge names (`#name`) inside a template are scoped the same way.
+- Errors: unknown template, missing or extra arguments, a template using itself, duplicate template names, a template not at the top level, `use` outside a node block.
+
+## State diagrams (`fmc-state`)
+
+A simplified FMC state diagram: states joined directly by directed transitions (not bipartite like a Petri net, so it is quicker to draw). Layout matrix, sizing, styling, classes, templates, title block, ports, edge labels, `channel-at` and `align` work as in block diagrams; so do the arrowheads.
+
+```
+diagram fmc-state "Order Lifecycle"
+  
+layout {
+  created    paid  shipped  delivered
+  cancelled  .     .        done
+}
+
+style state { shape: rounded }
+style .start { start: true }
+
+state created   "Created" .start
+state paid      "Paid"
+state shipped   "Shipped" { shape: circle }
+state delivered "Delivered"
+state cancelled "Cancelled"
+state done      "Done"
+
+created   -> paid      "payment\nreceived"
+paid      -> created   "payment\nreversed"
+created   -> cancelled "timeout 30 min"
+paid      -> shipped   "label printed"
+shipped   -> shipped   "tracking update"
+shipped   -> delivered "handed over"
+delivered -> done
+cancelled -> done      "refund issued"
+```
+
+- `state <id> ["Label"]`: a rounded box that fills its cell (like a storage), or with `shape: circle` a circle in the middle of its cell (as large as the cell allows, at least big enough for the label). `style state { shape: circle }` applies to all states.
+- Start state: `start: true` (inline, per class or per id), drawn with a second, thinner outline of the same shape just inside. End states are ordinary states.
+- Transitions are always `->`; other operators are errors. A label is optional.
+- Self-loops (`a -> a`) go out of the right side and into the top by default; ports pick other sides (`a.bottom -> a.bottom`, `a.left -> a.right`). The label sits outside the loop.
+- `a -> b` and `b -> a` (both without ports) are drawn as two parallel lines, each label on its outer side.
+- Several start states are allowed; a diagram without one gives a warning.
+- Sub-states: a state can hold states with their own `layout { }`, like nested nodes in block diagrams. It is drawn as a rounded rectangle (corner radius 16, `corner-radius` changes it) with its label on top (centered); `shape: circle` does not apply to it (warning). A sub-state can be a start state. Edges may cross levels (`idle -> build`, `running -> idle`); self-loops stay inside the parent.
+
+  ```
+  state running "Running" {
+    layout {
+      fetch  build
+    }
+    state fetch "Fetch" { start: true }
+    state build "Build"
+    fetch -> build
+  }
+  idle -> running
+  build -> done
+  ```
+
+- Not available: tables, `human` and `stacked` (`variant` draws a dashed outline). Labels are not automatically lined up with each other; use `align` for that.
+- `state` is not a reserved word: it stays usable as an id. In block diagrams, `style state { … }` styles a node named `state`.
+
+## ER diagrams (`fmc-er`)
+
+FMC entity relationship diagrams (value range structures), after the [FMC reference sheet](https://www.fmc-modeling.org/download/notation_reference/Reference_Sheet-ER_Diagram.pdf). Layout matrix, nesting, sizing, styling, classes, templates, title block, ports, `align` and `channel-at` (positions the relation square) work as in block diagrams.
+
+```
+diagram fmc-er "HTTP"
+
+layout {
+  client   .        conn     .        server
+  .        .        tx       .        .
+  message  message  message  message  message
+  reqline  .        .        .        status
+}
+
+entity client "HTTP Client"
+entity conn   "Connection"
+entity server "HTTP Server"
+
+entity message "HTTP Message" {
+  layout {
+    req  res
+  }
+  entity req "HTTP Request"
+  entity res "HTTP Response"
+}
+
+entity reqline "Request Line" {
+  attribute "method"
+  attribute "request URI"
+  attribute "HTTP version ID"
+}
+entity status "Status Line" {
+  attribute "HTTP version ID"
+  attribute "status code"
+  attribute "reason phrase"
+}
+
+relation tx "transaction" reified
+
+client <-  conn
+conn   ->  server
+client ->  req    "sends"
+server ->  res    "is sent by"
+conn   ->  tx     "transmission" { role-from: "means of transfer" }
+tx     --  req
+tx     --  res
+req    <-> reqline
+res    <-> status { card-to: 0..1 }
+```
+
+**Entity sets.** `entity <id> ["Name"]`: a rounded box (pill; with several lines a rounded rectangle), or a circle with `shape: circle`. Attributes are listed under the name as `- A1`: either `attribute "A1"` lines in the entity's block, or a Markdown list in the label (`"E\n- A1\n- A2"`). Nesting entity sets is partitioning into subsets (drawn as a rounded rectangle around them). `structure` makes a structure entity set (dashed outline around entity sets and relations); `variant` a dashed outline.
+
+**Relations between two entity sets** are edges; a small square sits on the arc, its label (the relation qualifier) beside it:
+
+| edge | relation | square |
+|---|---|---|
+| `a -- b` | n:m | empty |
+| `a -> b` | 1:n: each element of `a` takes part exactly once (`(1)` at `a`, `(1..n)` at `b`) | arrow toward `b` |
+| `a <- b` | 1:n the other way | arrow toward `a` |
+| `a <-> b` | 1:1 | double arrow |
+
+The implicit cardinalities of 1:n and 1:1 aren't drawn; give deviating ones explicitly. `a -- a` is a recursive relation (a loop).
+
+**Cardinality ranges and roles** go next to the arc, close to the entity set at that end: `card-from`, `role-from` (the `from` end) and `card-to`, `role-to`, e.g. `{ card-from: 0..n; role-from: sender; card-to: (1) }`. Values like `0..n`, `(1..n)`, `0..*` need no quotes.
+
+**n-ary relations** are nodes: `relation <id> ["Qualifier"]` is a square in its own layout cell (qualifier beside it, right by default, `label:` moves it), connected with plain arcs `r -- a` (with `card-*` / `role-*` as needed). `relation <id> "Q" reified` is a reified relation: a circle holding the qualifier and the square; it is an entity set itself, so it can take part in other relations (`conn -> tx`) besides its own arcs (`tx -- req`). Arcs to a (not reified) relation must be `--`; two relations can only be connected when one of them is reified (it is an entity set).
+
+The symbol of a relation node (square, or the one inside a reified relation) shows its kind with `arrow`:
+
+| attribute | relation | symbol |
+|---|---|---|
+| (none) | n:m | empty |
+| `arrow: <participant>` | 1:n, arrow toward that participant | arrow |
+| `arrow: both` | 1:1 (needs exactly two participants) | double arrow |
+
+```
+relation tx "transaction" reified { arrow: both }
+tx -- req
+tx -- res
+```
+
+The symbol turns toward its participants: horizontal when they are left/right of the relation, upright when above/below. Participants are the sets connected by the relation's own arcs (`--`); relations a reified relation takes part in itself (`conn -> tx`) don't count. `arrow` naming a set that isn't connected is an error; on edges it has no effect (the operator sets the kind there).
+
+**Orthogonal partitioning** (an additional, independent split of an entity set):
+
+```
+partition human: european non_european "origin"
+```
+
+draws a triangle on `human`'s border, tip on the entity set, on the side facing the parts (`partition human.bottom: …` picks the side, `human.right_30` also the position), and an arc from its flat side to each part. The label is optional. The parts must be entity sets outside `human` (nested ones already are a partitioning). `style partition { … }` styles the arcs and triangles; a partition can also take classes and an inline `{ … }` block.
+
+Not in this version: overlapping entity sets (a set inside two others).
+
+## Petri nets (`fmc-petri`)
+
+FMC dynamic structures: transition-place Petri nets, after the reference sheets [(1)](https://www.fmc-modeling.org/download/notation_reference/Reference_Sheet-Petri_Net_(1).pdf) and [(2)](https://www.fmc-modeling.org/download/notation_reference/Reference_Sheet-Petri_Net_(2).pdf). Layout matrix, spans, `...`, sizing, ports, styles and classes, templates, title block, `align` and `channel-at` work as in block diagrams. Default sizing is smaller (cell `120x28`, gap `30 22`).
+
+```
+diagram fmc-petri "Web Server"
+
+layout {
+  browser  server
+}
+
+lane browser "Web Browser" {
+  layout {
+    ready
+    send
+    wait
+    render
+  }
+  place      ready marked
+  transition send   "send request"
+  place      wait
+  transition render "render page"
+}
+
+lane server "Master Server" {
+  layout {
+    req
+    work
+  }
+  place      req
+  transition work "receive request" "process" "return page"   // compact sequence
+}
+
+ready  -> send
+send   -> req
+send   -> wait
+req    -> work
+work   -> wait
+wait   -> render
+render -> ready
+```
+
+| node | drawn as |
+|---|---|
+| `transition t "Label"` | rectangle as wide as its text, centered in its cell; spanning several columns makes it a bar (fork/join) |
+| `transition t "T1" "T2" "Tn"` | compact sequence: the transitions directly on top of each other, no places between (`"..."` = a ⋮ row). Arcs come in at the top and leave at the bottom (ports pick other sides) |
+| `nop n` | NOP: a small empty bar |
+| `place p` | place (capacity 1): small circle; `marked` adds a token; a label is an annotation beside it (right; `label:` moves it) |
+| `place p { capacity: 5 }` / `{ capacity: inf }` | multi-token place: larger circle with `cap. 5` below / double circle |
+| `place p stack` / `place p return` | stack place (S) / return place (R) |
+| `transition t "Sub" { layout … }` | transition-bordered subnet: grey rectangle, title top left |
+| `place p "Sub" { layout … }` | place-bordered subnet: grey rounded rectangle, title top left |
+| `lane l "Agent" { layout … }` | swimlane: no box, the responsible agent's name (bold italic) on top, a dashed divider to the next lane |
+
+Subnets and lanes may be `stacked` (n instances, copies behind). `variant` draws a dashed outline.
+
+**Arcs** are `->` (directed) and connect a place with a transition (or NOP) only: two places or two transitions in a row are errors (for transitions without places between them use a compact sequence). A label is a condition, placed near the start of the arc (after the place; `channel-at` moves it). `weight: n` shows `[n]`. Arcs crossing a subnet's border must connect to the border's kind inside: transitions inside a transition-bordered subnet, places inside a place-bordered one. Lanes can't be connected (they are areas, arcs cross them).
+
+## Text formatting
+
+All texts (labels, edge labels, the title) support basic Markdown:
+
+| syntax | result |
+|---|---|
+| `**bold**` | bold |
+| `*italic*` or `_italic_` | italic (`_` inside a word, e.g. `snake_case`, stays literal) |
+| `` `code` `` | monospace |
+| `- item`, `* item`, `+ item` at line start | bullet list item |
+| `1. item` at line start | numbered list item |
+| `\*`, `\_`, `` \` ``, `\\` | the literal character |
+
+Use `\n` in a string for line breaks. Wrapped list items get a hanging indent, and a label that contains a list is left-aligned inside its label area. Unclosed markers stay literal text.
+
+## Styling
+
+Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the same line are separated by `;` (`{ label: left center; align: ssh }`); a line break also ends an attribute, and a trailing `;` is optional. A missing `;` is a syntax error:
+
+| key | example |
+|---|---|
+| `fill` | `fill: #eef3ff` |
+| `stroke` | `stroke: #c0392b` |
+| `stroke-width` | `stroke-width: 2` |
+| `color` (text) | `color: #333` |
+| `font` | `font: "Inter" 12`, `font: 11` |
+| `font-family` | `font-family: "Inter"` |
+| `font-size` | `font-size: 14` |
+| `label` | `label: top center`, `label: left`, `label: bottom end`: label position `top\|bottom\|left\|right\|center` with alignment `start\|center\|end` along that side (nodes default `center`; a direction works too: `bottom left` = `bottom start`, `right bottom` = `right end`). Defaults: leaf nodes `center`, compound agents `top start`, compound storages `top center`. Compound nodes reserve the label's space on that side; compound storages also reserve it on the opposite side, so the children sit centered between the rounded ends On edges: `top`/`bottom` for horizontal lines, `left`/`right` for vertical ones, `center` on the line; other sides keep the default (below / left). The alignment aligns multi-line text inside the label block (default: towards the line, centered above/below). On `-R>` the R marker moves to the other side |
+| `table-align` | storages with a table: `table-align: bottom right`, `table-align: left` (see [Tables](#tables)) |
+| `r-marker` | `-R>` edges: `r-marker: top\|bottom\|left\|right` puts the `R▶` marker on that side of the channel circle. Default: above horizontal and right of vertical lines, on the other side if the label is there; on a bend, a side the line doesn't use |
+| `channel-at` | edges: `channel-at: bend` puts the channel (and label) on the first bend of the path; `bend 2` on the second (the last one if there are fewer), `start` / `end` near the respective node, `middle` halfway along the path. Overrides automatic alignment and `align` |
+| `align` | nodes: `align: <node> <top\|bottom\|left\|right\|center\|middle …>` moves those sides of a node's box onto the same sides of another node, e.g. `align: fleet_images top` (the other node may be nested elsewhere). `center` / `middle` line up the horizontal / vertical center instead and keep the box's own size (`align: ready center`); where the box would leave its cell area it shrinks evenly on both sides. Per side: `align-top`, `align-bottom`, `align-left`, `align-right`, `align-center`, `align-middle: <node>`, so different sides can follow different nodes (`align-top: game_backups; align-bottom: fleet_images`). The box only shrinks within its own cell area; reaching outside it gives a warning. A node with children lays them out again inside its new box (a warning if they no longer fit); it cannot align with its own children or parents. Not available for non-rectangular (L/T/U) nodes. Edges: `align: <id>` puts the channel/label at the same height (vertical line) or x position (horizontal line) as the channel/label of the named edge (`#name`) or the center of the node `<id>`. It moves along the line, between the box borders it crosses; if the line has no matching point, the default position is kept. Unknown ids and circular references are errors. Node-only attributes (`align-top` …, `table-align`, `human-size`) give a warning on edges |
+| `corner-radius` | `corner-radius: 12`. On edges: rounded bends (default `8`; `0` = sharp). On storages: corner radius of the outline, capped at a pill (default: as round as possible). Agents are always angular; setting it on an agent gives a warning |
+| `human-size` | `human-size: 40` (height of the human figure in px, default `40`) |
+| `shape` | state diagrams: `shape: rounded\|circle` for states (default `rounded`); `style state { shape: circle }` for all of them |
+| `start` | state diagrams: `start: true` marks a start state (second, thinner outline inside) |
+| `capacity` | Petri net places: `capacity: 5` (larger circle, `cap. 5` below), `capacity: inf` (double circle) |
+| `weight` | Petri net arcs: `weight: 2`, drawn as `[2]` beside the arc |
+| `card-from`, `card-to`, `role-from`, `role-to` | ER diagrams, edges: cardinality range and role at the `from` / `to` end, e.g. `card-to: 0..n; role-from: sender` (see [ER diagrams](#er-diagrams-fmc-er)) |
+
+Where they apply, from lowest to highest priority:
+
+1. theme defaults
+2. `style agent|storage|state|entity|relation|transition|place|nop|lane|edge|partition { … }` (`style title { … }` styles the title, see [Header](#header))
+3. classes: `style .name { … }`, applied in the order the element lists them
+4. `style <id> { … }`
+5. inline `{ … }` on the node or edge
+
+Unknown attribute names produce a warning.
+
+### Classes
+
+Define a class with a leading dot, and apply it with `.name` after a node's label and flags, or after an edge's label:
+
+```
+style .critical { stroke: #c0392b; fill: #fdecea }
+style .muted    { color: #888 }
+
+agent   api "API" human .critical .muted
+storage db  "DB" .critical
+api -> db "write" .critical
+```
+
+Class names may contain letters, digits, `_` and `-`. A class needs a space before the dot, so `a.bottom` stays a port and `a .bottom` is a class. Using a class that is never defined gives a warning.

@@ -1,0 +1,86 @@
+diagram fmc-petri "Web Server"
+
+layout {
+  browser  server
+}
+
+lane browser "Web Browser" {
+  layout {
+    ready
+    send
+    .
+    .
+    .
+    .
+    .
+    .
+    .
+    .
+    wait
+    render
+  }
+  place      ready  marked
+  transition send   "send request"
+  place      wait
+  transition render "render page"
+}
+
+lane server "Master Server" {
+  layout {
+    req  mutex    .
+    .    accept   .
+    .    p1       .
+    .    receive  .
+    .    p2       .
+    .    process  .
+    .    p3       .
+    .    answer   .
+  }
+  place      req
+  place      mutex   "mutex" marked { label: left }
+  transition accept  "accept mutex"
+  place      p1
+  transition receive "receive request" "release mutex"  // compact sequence
+  place      p2
+  place      p3
+  transition answer  "return page"
+
+  // Transition-bordered subnet with a case (conflict) inside.
+  transition process "process request" {
+    layout {
+      .       start   .
+      .       c       .
+      static  .       dynamic
+      .       done    .
+      .       finish  .
+    }
+    nop        start
+    place      c
+    transition static  "look up static page"
+    transition dynamic "generate page"
+    place      done
+    nop        finish
+    start   -> c
+    c       -> static "static"
+    c       -> dynamic "dynamic"
+    static  -> done
+    dynamic -> done
+    done    -> finish
+  }
+}
+
+ready   -> send
+send    -> req
+send    -> wait
+req     -> accept
+mutex   -> accept
+accept  -> p1
+p1      -> receive
+receive -> mutex
+receive -> p2
+p2      -> start
+finish  -> p3
+p3      -> answer
+answer  -> wait
+wait    -> render
+render  -> ready

@@ -1,0 +1,47 @@
+diagram fmc-er "HTTP"
+
+style title { display: none }
+
+layout {
+  client   .        conn     .        server
+  .        .        .        .        .
+  .        .        tx       .        .
+  message  message  message  message  message
+  reqline  reqline  .        status   status
+}
+
+entity client "HTTP Client"
+entity conn   "Connection"
+entity server "HTTP Server"
+
+entity message "HTTP Message" {
+  layout {
+    req  res
+  }
+  entity req "HTTP Request"
+  entity res "HTTP Response"
+}
+
+entity reqline "Request Line" { align: req center
+  attribute "method"
+  attribute "request URI"
+  attribute "HTTP version ID"
+}
+entity status "Status Line" { align: res center
+  attribute "HTTP version ID"
+  attribute "status code"
+  attribute "reason phrase"
+}
+
+// Reified relation: the transaction is an entity set of its own.
+relation tx "transaction" reified { arrow: both }  // 1:1
+
+client <-  conn
+conn   ->  server
+client ->  req "sends"
+server ->  res "is sent by"
+conn   ->  tx "transmission" { role-from: "means of transfer" }
+tx     --  req
+tx     --  res
+req    <-> reqline
+res    <-> status { card-to: 0..1 }

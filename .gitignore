@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+
+# Build & generated output
+dist/
+web/dist/
+src/syntax/generated/
+*.tsbuildinfo
+
+# Generated diagram artifacts (keep checked-in examples)
+*.svg
+!examples/*.svg
+
+# Tests & coverage
+coverage/
+.vitest/
+
+# Logs & packages
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.tgz
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Caches & temporary files
+.cache/
+.eslintcache
+.npm
+.node_repl_history
+tmp/
+temp/
+
+# OS-generated files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Editors & IDEs
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+

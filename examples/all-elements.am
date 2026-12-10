@@ -1,0 +1,34 @@
+diagram fmc-block "All elements"
+
+layout {
+  user   .  frontend  .  config
+  .      .  files         .  .
+  .      .  core      core  core
+}
+
+agent   user     "User"            human left
+agent   frontend "Frontend"
+storage config   "Configuration"   variant
+storage files    "Uploaded files"  stacked
+
+agent core "Processing Core" {
+  layout {
+    parser  .  renderer
+    .       ast .
+  }
+  agent   parser   "Parser"
+  agent   renderer "Renderer"  stacked
+  storage ast      "AST"
+}
+
+user.right     -R> frontend  "commands for conquring\n the world too long\neven longer\n now overlaps"
+frontend <-  config                       // read
+frontend ->  files                        // write
+frontend -o- parser
+parser   ->  ast
+renderer <-  ast
+parser   -o- renderer
+renderer <-> config { stroke: #c0392b }
+
+style storage { fill: #0ff8fa }
+style agent { human-size: 40 }
