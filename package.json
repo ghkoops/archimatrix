@@ -2,6 +2,27 @@
   "name": "archimatrix",
   "version": "0.1.1",
   "description": "Render .am text diagrams (FMC diagrams like block, petri nets and er diagram as well as state diagrams) to SVG or PNG with precise matrix layout",
+  "keywords": [
+    "diagram",
+    "diagrams",
+    "diagram-as-code",
+    "text-to-svg",
+    "fmc",
+    "fundamental-modeling-concepts",
+    "block-diagram",
+    "state-diagram",
+    "er-diagram",
+    "petri-net",
+    "architecture",
+    "software-architecture",
+    "svg",
+    "png",
+    "ascii",
+    "matrix-layout",
+    "cli",
+    "markdown",
+    "flowchart"
+  ],
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -58,7 +79,7 @@
   "bugs": {
     "url": "https://github.com/ghkoops/archimatrix/issues"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "devDependencies": {
     "@types/node": "^26.6.11",
     "esbuild": "^0.28.2",

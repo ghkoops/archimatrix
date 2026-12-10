@@ -1,6 +1,27 @@
-# archimatrix
+<h1 align="center">archimatrix</h1>
 
-Text to SVG, like mermaid, but the layout is yours: you draw the arrangement as a matrix of ids, and the renderer keeps it.
+<p align="center">
+  Text to SVG, like mermaid, but the layout is yours: you draw the arrangement as a matrix of ids, and the renderer keeps it.
+</p>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/archimatrix">
+    <img src="https://img.shields.io/npm/v/archimatrix?label=" alt="npm version" />
+  </a>
+</p>
+
+<h3 align="center">
+  <a href="https://ghkoops.github.io/archimatrix/">Live Editor!</a>
+</h3>
+
+<p align="center">
+  <a href="https://github.com/ghkoops/archimatrix/blob/main/docs/spec.md">📖 Documentation</a> |
+  <a href="#installation">🚀 Getting Started</a> |
+  <a href="#in-a-web-page-like-mermaid">🌐 CDN</a> |
+  <a href="https://github.com/ghkoops/archimatrix/tree/main/examples">🧩 Examples</a>
+</p>
+
+---
 
 Diagram types: the **FMC block diagram** (`fmc-block`: agents, storages, access edges and channels) the **FMC state diagram** (`fmc-state`: states, start states and transitions, see [examples/states.am](examples/states.am)) the **FMC ER diagram** (`fmc-er`: entity sets, relations, cardinalities, partitioning, see [examples/er.am](examples/er.am)) and **FMC Petri nets** (`fmc-petri`: places, transitions, compact sequences, subnets, swimlanes, see [examples/petri.am](examples/petri.am)).
 
@@ -22,11 +43,31 @@ server  ->  db
 server  <-  cache
 ```
 
-See [docs/spec.md](docs/spec.md) for the language (templates, tables, title blocks, …) and [examples/](examples) for more.
+See [docs/spec.md](docs/spec.md) for the language (templates, tables, title blocks, …), [examples/](examples) for more, or try it directly in the **[Live Editor](https://ghkoops.github.io/archimatrix/)**.
+
+## Installation
+
+Requires Node ≥ 22 for the CLI and Node library.
+
+```bash
+# CLI (global)
+npm install -g archimatrix
+
+# Or run without installing
+npx archimatrix render diagram.am -o diagram.svg
+
+# Library (in a project)
+npm install archimatrix
+```
+
+For browser usage without a build step, load the bundle directly from a CDN:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/archimatrix/dist/browser/archimatrix.min.js"></script>
+<!-- or: https://unpkg.com/archimatrix -->
+```
 
 ## CLI
-
-Requires Node ≥ 22.
 
 ```
 archimatrix render diagram.am -o diagram.svg   # stdout if -o is omitted; "-" reads stdin
@@ -54,7 +95,9 @@ archimatrix autocomplete zsh
 
 ## Live editor
 
-A browser editor with live SVG preview, error list (click to jump), formatter, the examples, the spec (its examples open in the editor), and downloads as `.am`, SVG, PNG (with scale) and ASCII. Everything renders in the browser.
+Try it online at **[ghkoops.github.io/archimatrix](https://ghkoops.github.io/archimatrix/)** — a browser editor with live SVG preview, error list (click to jump), formatter, the examples, the spec (its examples open in the editor), and downloads as `.am`, SVG, PNG (with scale) and ASCII. Everything renders in the browser.
+
+To run it locally or self-host:
 
 ```
 npm run web            # build and serve on http://localhost:8080
@@ -98,7 +141,7 @@ Options:
 
 ## In a web page (like mermaid)
 
-`npm run build:browser` creates a self-contained bundle (about 100 KB, no dependencies) in `dist/browser/`:
+Include the self-contained browser bundle (about 130 KB, no dependencies) from a CDN (`https://cdn.jsdelivr.net/npm/archimatrix/dist/browser/archimatrix.min.js` or `https://unpkg.com/archimatrix`), or build it locally with `npm run build:browser` into `dist/browser/`:
 
 - `archimatrix.min.js`: classic `<script>`, global `archimatrix`
 - `archimatrix.esm.min.js`: ES module
@@ -107,7 +150,7 @@ Options:
 `npm run build` creates it too. Include the script, and every `.archimatrix` element and every Markdown code block `<pre><code class="language-archimatrix">` (or `language-am`) is replaced by its diagram when the page has loaded. Indentation from the HTML is removed. Errors appear in place of the diagram (and in the console); warnings go to the console.
 
 ```html
-<script src="archimatrix.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/archimatrix/dist/browser/archimatrix.min.js"></script>
 
 <pre class="archimatrix">
   diagram fmc-state
