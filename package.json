@@ -1,6 +1,6 @@
 {
   "name": "archimatrix",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Render .am text diagrams (FMC diagrams like block, petri nets and er diagram as well as state diagrams) to SVG or PNG with precise matrix layout",
   "keywords": [
     "diagram",
