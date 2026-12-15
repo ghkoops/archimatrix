@@ -739,6 +739,16 @@ kbd {
   display: block;
 }
 
+/* Linked to the source: the element under the editor's cursor, and clickable elements. */
+#preview [data-id],
+#preview [data-edge] {
+  cursor: pointer;
+}
+
+#preview .am-hl {
+  filter: drop-shadow(0 0 1.5px var(--brand-amber)) drop-shadow(0 0 3px var(--brand-amber));
+}
+
 #preview.stale svg {
   opacity: 0.45;
 }

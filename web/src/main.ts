@@ -1,6 +1,6 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
-import type { RenderRequest, RenderResult } from "./worker.js";
+import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
 
 /**
  * archimatrix live editor: renders in the browser on every change (the library has no
@@ -100,6 +100,7 @@ function show(r: RenderResult) {
     preview.classList.add("stale");
   }
   showDiagnostics(r.text, r.diagnostics);
+  highlightAtCursor();
   if (r.ascii !== null || !r.svg) {
     ascii.textContent = r.ascii ?? "(fix the errors to see the ASCII art)";
     views.ascii.contentChanged();
@@ -287,6 +288,82 @@ function syncScroll() {
   updateColorButton();
 }
 
+// ------------------------------------------------------------------ source <-> diagram
+
+/** Elements of the diagram highlighted for the cursor position. */
+let highlighted: Element[] = [];
+
+/** The current source map, if it belongs to the text in the editor. */
+function currentMap(): SourceMap | null {
+  return latest?.map && latest.text === source.value ? latest.map : null;
+}
+
+type Span = { start: number; end: number };
+
+/**
+ * Highlight what the cursor or selection refers to:
+ * - an id in a layout matrix: that node (the cursor on it, or a selection touching it);
+ * - a selection: every node and edge declaration it touches, except declarations that merely
+ *   contain the whole selection (the compound around a selected child);
+ * - otherwise: the innermost node or edge declaration around the cursor or selection.
+ * Nodes from a template are declared in its body, so their source highlights every instance.
+ */
+function highlightAtCursor() {
+  for (const el of highlighted) el.classList.remove("am-hl");
+  highlighted = [];
+  const map = currentMap();
+  if (!map) return;
+  const a = source.selectionStart;
+  const b = source.selectionEnd;
+  const touches = (r: Span) => (a === b ? r.start <= a && a <= r.end : r.start < b && r.end > a);
+  const contains = (r: Span) => r.start <= a && b <= r.end;
+
+  const ids = new Set(map.cells.filter(touches).map((c) => c.id));
+  const edges = new Set<number>();
+  if (a !== b) {
+    for (const n of map.nodes) if (touches(n) && !contains(n)) ids.add(n.id);
+    map.edges.forEach((e, i) => touches(e) && !contains(e) && edges.add(i));
+  }
+  if (!ids.size && !edges.size) {
+    // The innermost declaration around the cursor / selection (all with the same source).
+    let best: Span | null = null;
+    for (const r of [...map.nodes, ...map.edges]) if (contains(r) && (!best || r.end - r.start < best.end - best.start)) best = r;
+    if (!best) return;
+    const same = (r: Span) => r.start === best!.start && r.end === best!.end;
+    for (const n of map.nodes) if (same(n)) ids.add(n.id);
+    map.edges.forEach((e, i) => same(e) && edges.add(i));
+  }
+  const selectors = [...[...ids].map((id) => `[data-id="${CSS.escape(id)}"]`), ...[...edges].map((i) => `[data-edge="${i}"]`)];
+  if (!selectors.length) return;
+  highlighted = [...preview.querySelectorAll(selectors.join(","))];
+  for (const el of highlighted) el.classList.add("am-hl");
+}
+
+/** Select the declaration of the clicked node or edge in the editor. */
+function revealInSource(target: EventTarget | null) {
+  const map = currentMap();
+  const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
+  if (!map || !el || !preview.contains(el)) return;
+  let range: [number, number] | null = null;
+  if (el.hasAttribute("data-edge")) {
+    const e = map.edges[Number(el.getAttribute("data-edge"))];
+    if (e) range = [e.start, e.end];
+  } else {
+    const n = map.nodes.find((x) => x.id === el.getAttribute("data-id"));
+    if (n) range = [n.idStart, n.idEnd];
+  }
+  if (!range) return;
+  source.focus({ preventScroll: true });
+  source.setSelectionRange(range[0], range[1]);
+  // Scroll the line into view (centered) if it is outside.
+  const line = source.value.slice(0, range[0]).split("\n").length - 1;
+  const top = line * LINE_HEIGHT;
+  if (top < source.scrollTop || top > source.scrollTop + source.clientHeight - 2 * LINE_HEIGHT) {
+    source.scrollTop = Math.max(0, top - source.clientHeight / 2);
+  }
+  updateCursor();
+}
+
 // ------------------------------------------------------------------ editor: color picker
 
 const colorBtn = $<HTMLButtonElement>("color-btn");
@@ -434,6 +511,7 @@ function updateCursor() {
   const col = source.selectionStart - before.lastIndexOf("\n");
   $("cursor-pos").textContent = `Ln ${line}, Col ${col}`;
   updateColorButton();
+  highlightAtCursor();
   if (line !== cursorLine) {
     cursorLine = line;
     updateGutter();
@@ -454,6 +532,8 @@ source.addEventListener("scroll", syncScroll);
 document.addEventListener("selectionchange", () => {
   if (document.activeElement === source) updateCursor();
 });
+// Not every browser reports selection changes inside a textarea through selectionchange.
+for (const type of ["select", "keyup", "mouseup"]) source.addEventListener(type, updateCursor);
 
 // Tab inserts two spaces; Ctrl/Cmd+Shift+F formats.
 source.addEventListener("keydown", (e) => {
@@ -683,8 +763,10 @@ for (const view of Object.values(views)) {
     { passive: false },
   );
   let drag: { id: number; x: number; y: number } | null = null;
+  let down: { x: number; y: number; target: EventTarget | null } | null = null;
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
+    down = { x: e.clientX, y: e.clientY, target: e.target };
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("panning");
@@ -699,7 +781,12 @@ for (const view of Object.values(views)) {
     drag = null;
     canvas.classList.remove("panning");
   };
-  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointerup", (e) => {
+    // A click (no drag) on an element of the diagram selects its declaration in the source.
+    if (down && view === views.preview && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) revealInSource(down.target);
+    down = null;
+    end();
+  });
   canvas.addEventListener("pointercancel", end);
   canvas.addEventListener("dblclick", () => view.fit());
 }

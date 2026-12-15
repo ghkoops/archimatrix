@@ -23,6 +23,16 @@ export interface RenderResult {
   stats: { type: string; nodes: number; edges: number } | null;
   /** Time spent rendering, in milliseconds. */
   ms: number;
+  /** Where nodes and edges are declared, to link the source and the picture; null when it does not parse. */
+  map: SourceMap | null;
+}
+
+/** Source ranges (text offsets) of the elements: nodes by id (SVG data-id), edges by index (data-edge). */
+export interface SourceMap {
+  nodes: { id: string; start: number; end: number; idStart: number; idEnd: number }[];
+  edges: { start: number; end: number }[];
+  /** Node ids in layout matrices (a template's cells once per instance, with the template's offsets). */
+  cells: { id: string; start: number; end: number }[];
 }
 
 // The worker's global scope (typed here so the file also checks against the DOM lib).
@@ -36,16 +46,34 @@ scope.onmessage = (e) => {
   const t0 = performance.now();
   const { svg, diagnostics } = render(text);
   const ms = performance.now() - t0;
-  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, stats: stats(text), ms });
+  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, ...describe(text), ms });
 };
 
-function stats(text: string): RenderResult["stats"] {
+/** Counts for the status bar and the source map, from the model. */
+function describe(text: string): Pick<RenderResult, "stats" | "map"> {
   try {
     const { ast } = parse(text);
-    if (!ast) return null;
+    if (!ast) return { stats: null, map: null };
     const { model } = buildModel(ast);
-    return { type: model.type, nodes: model.nodes.size, edges: model.edges.length };
+    return {
+      stats: { type: model.type, nodes: model.nodes.size, edges: model.edges.length },
+      map: {
+        nodes: [...model.nodes.values()].map((n) => ({
+          id: n.id,
+          start: n.loc.start.offset,
+          end: n.loc.end.offset,
+          idStart: n.idLoc.start.offset,
+          idEnd: n.idLoc.end.offset,
+        })),
+        edges: model.edges.map((e) => ({ start: e.loc.start.offset, end: e.loc.end.offset })),
+        cells: [model, ...model.nodes.values()].flatMap((scope) =>
+          (scope.layout?.rows ?? []).flatMap((row) =>
+            row.cells.flatMap((c) => (c.id === null ? [] : [{ id: c.id, start: c.loc.start.offset, end: c.loc.end.offset }])),
+          ),
+        ),
+      },
+    };
   } catch {
-    return null;
+    return { stats: null, map: null };
   }
 }

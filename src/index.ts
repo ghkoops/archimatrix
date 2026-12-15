@@ -222,7 +222,8 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
     ...nodes.map((nd) => type.renderNode(ctx, nd, layout.boxes.get(nd.id)!)),
     ...layout.ellipses.map((e) => ellipsisDots(e, theme.styles.agent.stroke)),
   ];
-  body.push(...routes.map((r) => type.renderEdge(ctx, r)));
+  // data-edge: the edge's index in the model (declaration order), e.g. for linking it to its source line.
+  body.push(...routes.map((r) => type.renderEdge(ctx, r).replace(/^<g\b/, `<g data-edge="${model.edges.indexOf(r.edge)}"`)));
 
   if (model.titleBlock) {
     const measure = options.measureText ?? estimateTextWidth;
