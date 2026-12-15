@@ -26,7 +26,7 @@ await build({
   define: { __VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version) },
 });
 
-for (const f of ["index.html", "style.css"]) copyFileSync(join(web, f), join(out, f));
+for (const f of ["index.html", "style.css", "favicon.ico"]) copyFileSync(join(web, f), join(out, f));
 
 // Examples: every examples/*.am, simplest first.
 const order = ["notation", "webshop", "states", "er", "petri", "tables", "templates", "titleblock", "all-elements"];
