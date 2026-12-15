@@ -108,6 +108,50 @@ npm run docker:run     # docker run --rm -p 8181:8181 archimatrix-editor
 
 The editor remembers your last diagram in the browser (localStorage); first visits start with an example. `PORT` and `HOST` change where the server listens.
 
+### Docker image
+
+Each release is published as a Docker image on the GitHub Container Registry, for `linux/amd64` and `linux/arm64`:
+
+```sh
+docker run --rm -p 8181:8181 ghcr.io/ghkoops/archimatrix
+```
+
+Then open http://localhost:8181. The image only serves the editor's static files (a small Node.js server, no dependencies, running as the unprivileged `node` user); diagrams are rendered and stored in the browser, never on the server.
+
+| Tag | Image |
+| --- | --- |
+| `latest` | newest release |
+| `0.2.1` | exact release (`v0.2.1`) |
+| `0.2` | newest patch release of 0.2 |
+| `sha-<commit>` | build of that commit |
+
+Pin a version for deployments, e.g. `ghcr.io/ghkoops/archimatrix:0.2`.
+
+Another host port: map it, e.g. `-p 9000:8181`. The server inside listens on `PORT` (default `8181`) and `HOST` (default `0.0.0.0`).
+
+Run it in the background, restarting with the machine:
+
+```sh
+docker run -d --name archimatrix --restart unless-stopped -p 8181:8181 ghcr.io/ghkoops/archimatrix:0.2
+```
+
+Or with Docker Compose (`compose.yaml`):
+
+```yaml
+services:
+  archimatrix:
+    image: ghcr.io/ghkoops/archimatrix:0.2
+    ports:
+      - "8181:8181"
+    restart: unless-stopped
+```
+
+Update to the newest image: `docker pull ghcr.io/ghkoops/archimatrix:0.2`, then recreate the container (`docker compose up -d`).
+
+Copying to the clipboard (Export menu) needs a secure page: it works on `localhost`, but when the editor is reached over the network it must be served via HTTPS, e.g. behind a reverse proxy (Caddy, nginx, Traefik) that terminates TLS and forwards to port 8181. Over plain HTTP, use the downloads instead.
+
+To build the image yourself from a checkout: `npm run docker:build` (tags it `archimatrix-editor`), then `npm run docker:run`.
+
 ## Library
 
 Works in Node and the browser. The library code imports nothing at runtime (only the CLI uses oclif), so browser bundles stay small.
@@ -217,3 +261,4 @@ Bump version and release
 npm version patch
 git push --follow-tags
 ```
+The pushed tag publishes the npm package and the GitHub release (`.github/workflows/publish-npm.yml`) and the Docker image `ghcr.io/ghkoops/archimatrix` (`.github/workflows/docker.yml`).
