@@ -36,15 +36,15 @@ state running "Running" {
 
 // ---------------------------------------------------------------- transitions
 // <from>[.side[_percent]] -> <to>[.side[_percent]] ["label"] [#name] [.class …] [{ … }]
-idle            -> running "start"                              // into the composite state
-running         -> idle "pause"                                 // a -> b and b -> a: two parallel lines
-build.bottom    -> build.bottom "cache hit"                     // self-loop on chosen sides
-test            -> archived "passed" #passed                    // crosses levels; named edge
-running         -> failed "error" .error { channel-at: start }
-failed          -> stopped "give up" { label: top }
-stopped         -> stopped "restart"                            // self-loop: out right, in at the top
-idle            -> stopped "shutdown" { align: idle stopped }   // label in the gap between the two
-failed.right_25 -> archived.left_25 "archive log"               // ports with a position (percent)
+idle         -> running "start"                              // into the composite state
+running      -> idle "pause"                                 // a -> b and b -> a: two parallel lines
+build.bottom -> build.bottom "cache hit"                     // self-loop on chosen sides
+test         -> archived "passed" #passed                    // crosses levels; named edge
+running      -> failed "error" .error { channel-at: start }
+failed       -> stopped "give up" { label: top }
+stopped      -> stopped "restart"                            // self-loop: out right, in at the top
+idle         -> stopped "shutdown" { align: idle stopped }   // label in the gap between the two
+failed.right -> archived.left "archive log"                  // ports with a position (percent)
 
 // ---------------------------------------------------------------- styling
 // Priority (low to high): defaults, style state/edge, style .class, style <id>, inline { }.
