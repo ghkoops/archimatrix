@@ -99,6 +99,7 @@
     "bin": "archimatrix",
     "dirname": "archimatrix",
     "topicSeparator": " ",
+    "additionalVersionFlags": ["-v"],
     "commands": {
       "strategy": "explicit",
       "target": "./dist/commands.js",

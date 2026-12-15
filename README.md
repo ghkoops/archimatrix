@@ -87,6 +87,8 @@ archimatrix format diagram.am                  # pretty-print to stdout
 archimatrix format -w *.am                     # rewrite in place
 archimatrix format --check *.am                # exit 1 if not formatted (CI)
 archimatrix help [COMMAND]
+archimatrix --version                          # or -v, or `version`: archimatrix/<version> <platform> node-<version>
+archimatrix version --short                    # only the version number, e.g. 0.2.1 (or -s)
 ```
 
 Errors and warnings are reported as `file:line:col` with a code frame. `render` also warns (stderr, exit code unchanged) when the input is not formatted.
