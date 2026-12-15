@@ -1,17 +1,16 @@
 diagram fmc-block "Block Diagram Template"
 
-// Template for FMC block diagrams: every feature of the .am language in one file.
+// Template for FMC block diagrams: many features of the .am language in one file.
 // Copy it and delete what you don't need. Reference: docs/spec.md
 
 // ---------------------------------------------------------------- layout matrix
 // One line per row, cells separated by spaces. Repeating an id spans cells (any connected
 // shape: "logs" is an L), "." is an empty cell, "..." an ellipsis (more of the same).
 layout {
-  user    .    web     .     config
-  admin   .    api     .     backend
-  .       .    bus     .     cache
-  node_1  ...  node_m  logs  logs
-  .       .    .       .     logs
+  user    .    web     .      config
+  admin   .    api     .      backend
+  .       .    bus     .      cache
+  node_1  ...  node_m  cache  cache
 }
 
 // ---------------------------------------------------------------- nodes
@@ -22,10 +21,9 @@ agent   admin  "Operator" human left .critical  // figure left of the label; a c
 agent   web    "Web Server" stacked             // multiple instances
 agent   api    "**API** Gateway\n`REST`"        // Markdown and line breaks in labels
 storage config "Configuration" variant          // dashed outline: structure variance
-storage logs   "Logs" { corner-radius: 12 }     // L-shaped storage, less rounded corners
 
 // Inline attributes; align centers the cache under "worker" (nested in "backend").
-storage cache "Cache" { fill: #eef3ff; align: worker center }
+storage cache "Cache" { fill: #eef3ff }
 
 // Compound node: a scope with its own layout (compound agents: label top left by default).
 agent backend "Backend" {
@@ -50,7 +48,7 @@ agent backend "Backend" {
 
 // Shared channel: one channel circle that several agents use, joined with "--".
 // responder: makes it a request/response channel (R marker pointing to that agent).
-channel bus "events" { responder: api }
+channel bus "events" { responder: api; align: node_m.svc center }
 
 // ---------------------------------------------------------------- templates
 // A reusable node body with parameters (one with a default may be left out). Ids inside
@@ -70,16 +68,16 @@ agent node_m "Node m" { use node("Agent m", "Windows") }
 
 // ---------------------------------------------------------------- edges
 // <from>[.side[_percent]] <op> <to>[.side[_percent]] ["label"] [#name] [.class …] [{ … }]
-user              -R> web "HTTPS"                                  // request/response channel (R▶ to web)
-admin             <R- api "admin API" { r-marker: top }            // reversed: api requests, admin responds
-web               -o- api "internal" { align: web api }            // channel, centered in the gap web/api
-web               <-  config "read"                                // read access
-api               -o- backend "jobs" { label: top }                // label above the line
-worker            <-> cache "modify"                               // modify access (two arcs)
-api               --  bus                                          // arcs to the shared channel
-node_1.svc.top    --  bus #sub_1                                   // port (top side); named edge
-node_m.svc.top_25 --  bus                                          // port at 25 % of the top side
-node_m            ->  logs "ship" .critical { channel-at: start }  // class; label near the start
+user           -R> web "HTTPS"                                   // request/response channel (R▶ to web)
+admin          <R- api "admin API" { r-marker: top }             // reversed: api requests, admin responds
+web            -o- api "internal" { align: web api }             // channel, centered in the gap web/api
+web            <-  config "read"                                 // read access
+api            -o- backend "jobs" { label: top }                 // label above the line
+worker         <-> cache "modify"                                // modify access (two arcs)
+api            --  bus                                           // arcs to the shared channel
+node_1.svc.top --  bus #sub_1                                    // port (top side); named edge
+node_m.svc.top --  bus.bottom                                    // port at 25 % of the top side
+node_m         <-> cache "ship" .critical { channel-at: start }  // class; label near the start
 
 // ---------------------------------------------------------------- styling
 // Priority (low to high): defaults, style <kind>, style .class, style <id>, inline { }.

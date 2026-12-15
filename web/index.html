@@ -16,7 +16,8 @@
   <body>
     <!-- Icons (24px grid), used as <svg class="icon"><use href="#i-…"/></svg>. -->
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-      <symbol id="i-layers" viewBox="0 0 24 24"><path fill="currentColor" d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"/></symbol>
+        <symbol id="i-layers" viewBox="0 0 24 24"><path fill="currentColor" d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></symbol>
       <symbol id="i-expand" viewBox="0 0 24 24"><path fill="currentColor" d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
       <symbol id="i-format" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h18v2H3zm4 4h14v2H7zm0 4h10v2H7zm-4 4h18v2H3zm4 4h10v2H7z"/></symbol>
       <symbol id="i-book" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 5.5C5.5 4 9 4 12 6c3-2 6.5-2 9-.5V19c-2.5-1.5-6-1.5-9 .5-3-2-6.5-2-9-.5zM12 6v13.5"/></symbol>
@@ -127,6 +128,8 @@
       <main id="workbench">
         <!-- Left: source editor -->
         <section id="editor-pane" aria-label="Source editor">
+          <!-- Drag to resize the editor; arrow keys too; double-click resets. -->
+          <div id="splitter" role="separator" aria-orientation="vertical" aria-controls="editor-pane" aria-label="Resize the editor" title="Drag to resize · double-click to reset" tabindex="0"></div>
           <div class="subheader">
             <div class="bar-group tight">
               <span class="dot" aria-hidden="true"></span>
@@ -207,6 +210,7 @@
             <span id="status-text">Ready</span>
           </button>
           <span id="cursor-pos" class="mono-sm muted">Ln 1, Col 1</span>
+          <span class="mono-sm muted" title="Suggestions open while you type; Ctrl+Space opens them anywhere">Ctrl+Space: suggestions</span>
         </div>
         <span id="status-metrics" class="mono-sm muted"></span>
       </footer>
@@ -223,6 +227,16 @@
         </form>
       </dialog>
 
+      <!-- Autocompletion: opens while typing, or with Ctrl+Space. -->
+      <div id="complete" hidden>
+        <div class="complete-search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+          <input id="complete-search" type="text" placeholder="Search proposals and descriptions" aria-label="Search proposals" autocomplete="off" spellcheck="false" />
+        </div>
+        <ul id="complete-list" role="listbox" aria-label="Suggestions"></ul>
+        <div id="complete-doc"></div>
+        <div class="complete-foot"><span><kbd>↑</kbd><kbd>↓</kbd> select</span><span><kbd>Enter</kbd> insert</span><span><kbd>Esc</kbd> close</span></div>
+      </div>
       <div id="toast" role="status" aria-live="polite" hidden>
         <svg class="icon"><use id="toast-icon" href="#i-check" /></svg>
         <span id="toast-text"></span>

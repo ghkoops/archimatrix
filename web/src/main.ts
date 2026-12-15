@@ -1,5 +1,6 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
+import { complete, filter, type Completion, type CompletionResult } from "./complete.js";
 import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
 
 /**
@@ -288,6 +289,245 @@ function syncScroll() {
   updateColorButton();
 }
 
+// ------------------------------------------------------------------ editor: autocompletion
+
+const completeBox = $("complete");
+const completeList = $<HTMLUListElement>("complete-list");
+const completeDoc = $("complete-doc");
+const completeSearch = $<HTMLInputElement>("complete-search");
+
+/** The open suggestion list: proposals for the text from `from` to the cursor. */
+let completion: { result: CompletionResult; shown: Completion[]; index: number; manual: boolean; navigated: boolean } | null = null;
+
+const KIND_BADGE: Record<Completion["kind"], string> = {
+  keyword: "K",
+  node: "N",
+  flag: "F",
+  operator: "→",
+  id: "#",
+  attribute: "A",
+  value: "V",
+  type: "T",
+  template: "U",
+  class: ".",
+  field: "A",
+  snippet: "{}",
+};
+
+/**
+ * Open (or refresh) the suggestions at the cursor. `manual` (Ctrl+Space) shows them even where
+ * nothing is typed yet; otherwise only while a word is typed, or right after a space, `.` or `:`
+ * where the next thing is clear (an operator, an id, a value).
+ */
+function openCompletion(manual: boolean) {
+  const { selectionStart: a, selectionEnd: b, value } = source;
+  const result = a === b ? complete(value, a) : null;
+  if (!result || (!manual && !result.query && !result.eager)) return closeCompletion();
+  const keepSearch = completion ? completeSearch.value : "";
+  completion = { result, shown: [], index: 0, manual: manual || (completion?.manual ?? false), navigated: false };
+  completeSearch.value = keepSearch;
+  refilter();
+}
+
+function refilter() {
+  if (!completion) return;
+  const { result } = completion;
+  let shown = filter(result.items, result.query);
+  const search = completeSearch.value.trim();
+  if (search) shown = filter(shown, search);
+  // Nothing left, or only what is already typed: nothing to propose (unless asked for).
+  const done = shown.length === 1 && shown[0]!.insert.trim() === result.query;
+  if ((!shown.length || done) && !completion.manual && document.activeElement !== completeSearch) return closeCompletion();
+  completion.shown = shown;
+  completion.index = Math.min(completion.index, Math.max(0, shown.length - 1));
+  renderCompletion();
+}
+
+function closeCompletion() {
+  completion = null;
+  completeBox.hidden = true;
+  completeSearch.value = "";
+}
+
+/** Matched letters of the label in bold (prefix, else the letters in order). */
+function markMatch(label: string, query: string): string {
+  const q = query.toLowerCase();
+  if (!q) return escapeHtml(label);
+  const at = label.toLowerCase().indexOf(q);
+  if (at >= 0) return `${escapeHtml(label.slice(0, at))}<b>${escapeHtml(label.slice(at, at + q.length))}</b>${escapeHtml(label.slice(at + q.length))}`;
+  let i = 0;
+  let out = "";
+  for (const ch of label) {
+    if (i < q.length && ch.toLowerCase() === q[i]) {
+      out += `<b>${escapeHtml(ch)}</b>`;
+      i++;
+    } else out += escapeHtml(ch);
+  }
+  return i === q.length ? out : escapeHtml(label);
+}
+
+function renderCompletion() {
+  if (!completion) return;
+  const { shown, index, result } = completion;
+  const query = completeSearch.value.trim() || result.query;
+  completeList.innerHTML = shown.length
+    ? shown
+        .map(
+          (c, i) =>
+            `<li role="option" id="complete-${i}" data-i="${i}" aria-selected="${i === index}" class="kind-${c.kind}">` +
+            `<span class="badge" title="${c.kind}">${KIND_BADGE[c.kind]}</span>` +
+            `<span class="label">${markMatch(c.label, query)}</span><span class="detail">${escapeHtml(c.detail)}</span></li>`,
+        )
+        .join("")
+    : `<li class="empty">No matching suggestions</li>`;
+  completeSearch.setAttribute("aria-activedescendant", shown.length ? `complete-${index}` : "");
+  const sel = shown[index];
+  completeDoc.hidden = !sel;
+  if (sel) {
+    completeDoc.innerHTML = `<div class="doc-head"><code>${escapeHtml(sel.label)}</code> <span class="muted">${sel.kind}</span></div><div>${escapeHtml(sel.detail)}</div>${sel.doc ? `<pre>${escapeHtml(sel.doc)}</pre>` : ""}`;
+  }
+  completeBox.hidden = false;
+  placeCompletion();
+  completeList.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+/** Below the line where the completed word starts, or above it when there is no room. */
+function placeCompletion() {
+  if (!completion) return;
+  const rect = source.getBoundingClientRect();
+  const p = caretPoint(completion.result.from);
+  const box = completeBox.getBoundingClientRect();
+  let left = rect.left + p.x - 30;
+  left = Math.max(8, Math.min(left, window.innerWidth - box.width - 8));
+  let top = rect.top + p.y + LINE_HEIGHT + 2;
+  if (top + box.height > window.innerHeight - 8) top = Math.max(8, rect.top + p.y - box.height - 2);
+  completeBox.style.left = `${left}px`;
+  completeBox.style.top = `${top}px`;
+}
+
+/** Insert proposal `c`: replaces what is typed; `$0` is where the cursor goes; snippet lines get the line's indent. */
+function acceptCompletion(c: Completion) {
+  if (!completion) return;
+  const { from } = completion.result;
+  const to = source.selectionStart;
+  const lineStart = source.value.lastIndexOf("\n", from - 1) + 1;
+  const indent = /^[ \t]*/.exec(source.value.slice(lineStart))![0];
+  let text = c.insert.replace(/\n/g, `\n${indent}`);
+  // No double space: the proposal ends with one and one follows already.
+  if (text.endsWith(" ") && source.value[to] === " ") text = text.slice(0, -1);
+  const caret = text.indexOf("$0");
+  text = text.replace("$0", "");
+  closeCompletion();
+  source.focus();
+  source.setSelectionRange(from, to);
+  if (!document.execCommand("insertText", false, text)) {
+    source.setRangeText(text, from, to, "end");
+    source.dispatchEvent(new Event("input"));
+  }
+  if (caret >= 0) source.setSelectionRange(from + caret, from + caret);
+  updateCursor();
+  // Chain: after `server -> ` the targets, after `fill: ` the values, … (not more of the same word).
+  openCompletion(false);
+  if (completion?.result.query) closeCompletion();
+}
+
+function moveCompletion(delta: number) {
+  if (!completion || !completion.shown.length) return;
+  const n = completion.shown.length;
+  completion.navigated = true;
+  completion.index = delta === Infinity ? n - 1 : delta === -Infinity ? 0 : (completion.index + delta + n) % n;
+  renderCompletion();
+}
+
+/** Keys while the suggestions are open (in the editor or the search field); true if handled. */
+function completionKey(e: KeyboardEvent): boolean {
+  if (e.key === " " && e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    openCompletion(true);
+    return true;
+  }
+  if (!completion) return false;
+  const page = 8;
+  const keys: Record<string, () => void> = {
+    ArrowDown: () => moveCompletion(1),
+    ArrowUp: () => moveCompletion(-1),
+    PageDown: () => moveCompletion(page),
+    PageUp: () => moveCompletion(-page),
+    Escape: () => {
+      closeCompletion();
+      source.focus();
+    },
+    Enter: () => {
+      const c = completion!.shown[completion!.index];
+      if (c) acceptCompletion(c);
+      else closeCompletion();
+    },
+    Tab: () => {
+      const c = completion!.shown[completion!.index];
+      if (c) acceptCompletion(c);
+    },
+  };
+  // Enter on optional additions (a node's flags, an edge's label) not typed or chosen: a new line.
+  if (e.key === "Enter" && e.target === source && completion.result.optional && !completion.navigated && !completion.result.query) {
+    closeCompletion();
+    return false;
+  }
+  const handler = keys[e.key];
+  if (!handler || e.altKey || e.metaKey || (e.ctrlKey && e.key !== "Escape")) return false;
+  if (e.key === "Tab" && e.shiftKey) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  handler();
+  return true;
+}
+
+function onCompletionInput(e: InputEvent) {
+  if (composing) return;
+  const typed = e.inputType === "insertText" && e.data !== null;
+  if (completion) {
+    // Keep it open while typing or deleting within the word; reopen to pick up the new context.
+    if (typed || e.inputType.startsWith("delete")) openCompletion(completion.manual);
+    else closeCompletion();
+    return;
+  }
+  // A letter, or a space, `.`, `:`, `{`, `-`, `<` that makes the next thing clear.
+  if (typed && /[\w .:{\-<>#]$/.test(e.data!)) openCompletion(false);
+}
+
+completeList.addEventListener("mousedown", (e) => e.preventDefault()); // keep the editor's focus
+completeList.addEventListener("click", (e) => {
+  const li = (e.target as Element).closest<HTMLElement>("li[data-i]");
+  const c = li && completion?.shown[Number(li.dataset.i)];
+  if (c) acceptCompletion(c);
+});
+completeList.addEventListener("mousemove", (e) => {
+  const li = (e.target as Element).closest<HTMLElement>("li[data-i]");
+  if (!li || !completion || Number(li.dataset.i) === completion.index) return;
+  completion.index = Number(li.dataset.i);
+  renderCompletion();
+});
+completeSearch.addEventListener("input", () => {
+  if (completion) completion.index = 0;
+  refilter();
+});
+completeSearch.addEventListener("keydown", (e) => {
+  completionKey(e);
+});
+// Closed when the editor loses focus (except to the search field), the cursor moves away, or on scroll.
+source.addEventListener("blur", () =>
+  setTimeout(() => {
+    if (completion && document.activeElement !== completeSearch && document.activeElement !== source) closeCompletion();
+  }),
+);
+completeSearch.addEventListener("blur", () =>
+  setTimeout(() => {
+    if (completion && document.activeElement !== source && document.activeElement !== completeSearch) closeCompletion();
+  }),
+);
+source.addEventListener("scroll", () => completion && placeCompletion());
+source.addEventListener("mousedown", () => closeCompletion());
+window.addEventListener("resize", () => completion && placeCompletion());
+
 // ------------------------------------------------------------------ source <-> diagram
 
 /** Elements of the diagram highlighted for the cursor position. */
@@ -519,7 +759,7 @@ function updateCursor() {
 }
 
 let timer: number | undefined;
-source.addEventListener("input", () => {
+source.addEventListener("input", (e) => {
   localStorage.removeItem(EXAMPLE_KEY);
   scheduleHighlight();
   updateCursor();
@@ -527,6 +767,7 @@ source.addEventListener("input", () => {
   clearTimeout(timer);
   timer = window.setTimeout(update, 120);
   scheduleAutoFormat();
+  onCompletionInput(e as InputEvent);
 });
 source.addEventListener("scroll", syncScroll);
 document.addEventListener("selectionchange", () => {
@@ -537,6 +778,7 @@ for (const type of ["select", "keyup", "mouseup"]) source.addEventListener(type,
 
 // Tab inserts two spaces; Ctrl/Cmd+Shift+F formats.
 source.addEventListener("keydown", (e) => {
+  if (completionKey(e)) return;
   if (e.key === "Tab" && !e.shiftKey) {
     e.preventDefault();
     const { selectionStart: a, selectionEnd: b } = source;
@@ -650,7 +892,7 @@ function scheduleAutoFormat() {
 
 function autoFormatNow() {
   // Only while the user is in the editor, not mid-composition or with a selection.
-  if (!autoFormat || composing || document.activeElement !== source) return;
+  if (!autoFormat || composing || document.activeElement !== source || completion) return;
   const { selectionStart: a, selectionEnd: b, value } = source;
   if (a !== b) return;
   // Whitespace just typed at the end of a line is probably followed by more: leave it.
@@ -798,6 +1040,88 @@ $("nav-fit").addEventListener("click", () => activeView().fit());
 
 // Borderless: only the canvas (Esc leaves).
 let borderless = false;
+// ------------------------------------------------------------------ editor size (splitter)
+
+const SIZE_KEY = "archimatrix.editorSize";
+const splitter = $("splitter");
+const workbench = $("workbench");
+const stackedQuery = matchMedia("(max-width: 900px)");
+/** Editor width (side by side) or height (stacked), in px; null: the default split. */
+const editorSize: { side: number | null; stacked: number | null } = (() => {
+  try {
+    return { side: null, stacked: null, ...JSON.parse(localStorage.getItem(SIZE_KEY) ?? "{}") };
+  } catch {
+    return { side: null, stacked: null };
+  }
+})();
+
+/** At least 200 px for the editor (120 when stacked), and as much for the preview. */
+function clampEditorSize(px: number): number {
+  const stacked = stackedQuery.matches;
+  const r = workbench.getBoundingClientRect();
+  const total = stacked ? r.height : r.width;
+  const min = stacked ? 120 : 200;
+  return Math.round(Math.max(min, Math.min(px, total - min)));
+}
+
+function applyEditorSize() {
+  const stacked = stackedQuery.matches;
+  const size = stacked ? editorSize.stacked : editorSize.side;
+  const r = workbench.getBoundingClientRect();
+  const total = stacked ? r.height : r.width;
+  if (size === null || !total) workbench.style.removeProperty("--editor-size");
+  else workbench.style.setProperty("--editor-size", `${clampEditorSize(size)}px`);
+  splitter.setAttribute("aria-orientation", stacked ? "horizontal" : "vertical");
+  const now = stacked ? $("editor-pane").offsetHeight : $("editor-pane").offsetWidth;
+  splitter.setAttribute("aria-valuenow", String(Math.round((now / Math.max(1, total)) * 100)));
+  splitter.setAttribute("aria-valuemin", "0");
+  splitter.setAttribute("aria-valuemax", "100");
+  syncScroll();
+}
+
+function setEditorSize(px: number | null) {
+  editorSize[stackedQuery.matches ? "stacked" : "side"] = px === null ? null : clampEditorSize(px);
+  localStorage.setItem(SIZE_KEY, JSON.stringify(editorSize));
+  applyEditorSize();
+}
+
+splitter.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  splitter.setPointerCapture(e.pointerId);
+  const stacked = stackedQuery.matches;
+  const r = workbench.getBoundingClientRect();
+  splitter.classList.add("dragging");
+  document.body.classList.add("resizing");
+  document.body.classList.toggle("stacked", stacked);
+  const move = (ev: PointerEvent) => setEditorSize(stacked ? ev.clientY - r.top : ev.clientX - r.left);
+  const up = () => {
+    splitter.removeEventListener("pointermove", move);
+    splitter.classList.remove("dragging");
+    document.body.classList.remove("resizing", "stacked");
+  };
+  splitter.addEventListener("pointermove", move);
+  splitter.addEventListener("pointerup", up, { once: true });
+  splitter.addEventListener("pointercancel", up, { once: true });
+});
+splitter.addEventListener("dblclick", () => setEditorSize(null));
+splitter.addEventListener("keydown", (e) => {
+  const stacked = stackedQuery.matches;
+  const grow = stacked ? "ArrowDown" : "ArrowRight";
+  const shrink = stacked ? "ArrowUp" : "ArrowLeft";
+  if (e.key !== grow && e.key !== shrink && e.key !== "Home" && e.key !== "End") return;
+  e.preventDefault();
+  const pane = $("editor-pane");
+  const now = stacked ? pane.offsetHeight : pane.offsetWidth;
+  const step = e.shiftKey ? 80 : 20;
+  if (e.key === "Home") setEditorSize(0);
+  else if (e.key === "End") setEditorSize(Infinity);
+  else setEditorSize(now + (e.key === grow ? step : -step));
+});
+stackedQuery.addEventListener("change", applyEditorSize);
+window.addEventListener("resize", applyEditorSize);
+applyEditorSize();
+
 function setBorderless(on: boolean) {
   borderless = on;
   for (const id of ["app-header", "app-footer", "editor-pane", "preview-subheader"]) $(id).hidden = on;
@@ -860,7 +1184,7 @@ for (const [btn, menu] of menus) {
 }
 document.addEventListener("click", closeMenus);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || confirmDialog.open) return; // the dialog handles its own Esc
+  if (e.key !== "Escape" || confirmDialog.open || completion) return; // the dialog and the suggestions handle their own Esc
   if (menus.some(([, m]) => !m.hidden)) return closeMenus();
   if (!specDrawer.hidden) return setDrawer(false);
   if (borderless) setBorderless(false);
