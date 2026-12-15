@@ -469,8 +469,14 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-function setSource(text: string) {
-  source.value = text;
+/** Load `text` into the editor; with `undoable`, Ctrl/Cmd+Z brings the previous text back. */
+function setSource(text: string, undoable = false) {
+  views.preview.auto = views.ascii.auto = true;
+  if (undoable && source.value) {
+    source.focus();
+    source.select();
+    if (!document.execCommand("insertText", false, text)) source.value = text;
+  } else source.value = text;
   source.scrollTop = 0;
   source.setSelectionRange(0, 0);
   scheduleHighlight();
@@ -762,7 +768,7 @@ for (const [btn, menu] of menus) {
 }
 document.addEventListener("click", closeMenus);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape") return;
+  if (e.key !== "Escape" || confirmDialog.open) return; // the dialog handles its own Esc
   if (menus.some(([, m]) => !m.hidden)) return closeMenus();
   if (!specDrawer.hidden) return setDrawer(false);
   if (borderless) setBorderless(false);
@@ -883,8 +889,29 @@ interface Example {
   source: string;
 }
 
-function confirmReplace(what: string) {
-  return !source.value.trim() || confirm(`Replace the editor content with ${what}?`);
+const confirmDialog = $("confirm-dialog") as HTMLDialogElement;
+
+/** Ask in a modal dialog; resolves true for the confirm button, false for Cancel or Esc. */
+function ask(title: string, message: string, ok: string): Promise<boolean> {
+  $("confirm-title").textContent = title;
+  $("confirm-message").textContent = message;
+  $("confirm-ok").textContent = ok;
+  confirmDialog.returnValue = "";
+  confirmDialog.showModal();
+  return new Promise((resolve) =>
+    confirmDialog.addEventListener("close", () => resolve(confirmDialog.returnValue === "ok"), { once: true }),
+  );
+}
+
+// A click on the backdrop (outside the dialog box) cancels.
+confirmDialog.addEventListener("click", (e) => {
+  if (e.target === confirmDialog) confirmDialog.close("cancel");
+});
+
+/** Confirm replacing the editor content (no question when it is empty). */
+async function confirmReplace(what: string): Promise<boolean> {
+  if (!source.value.trim()) return true;
+  return ask(`Open ${what}?`, "This replaces the diagram in the editor. You can get your current text back with Undo (Ctrl/Cmd+Z) afterwards.", "Replace");
 }
 
 async function loadExamples() {
@@ -900,10 +927,10 @@ async function loadExamples() {
       Object.assign(document.createElement("span"), { textContent: title }),
       Object.assign(document.createElement("span"), { className: "meta" }),
     );
-    item.addEventListener("click", () => {
+    item.addEventListener("click", async () => {
       closeMenus();
-      if (source.value === ex.source || !confirmReplace(`"${title}"`)) return;
-      setSource(ex.source);
+      if (source.value === ex.source || !(await confirmReplace(`"${title}"`))) return;
+      setSource(ex.source, true);
       showTab("preview");
     });
     li.append(item);
@@ -940,9 +967,9 @@ async function loadSpec() {
     const text = code.textContent ?? "";
     if (!/^\s*diagram\s/.test(text)) continue;
     const btn = Object.assign(document.createElement("button"), { className: "btn try", type: "button", textContent: "Open in editor" });
-    btn.onclick = () => {
-      if (!confirmReplace("this example")) return;
-      setSource(text);
+    btn.onclick = async () => {
+      if (!(await confirmReplace("this example"))) return;
+      setSource(text, true);
       setDrawer(false);
       showTab("preview");
     };

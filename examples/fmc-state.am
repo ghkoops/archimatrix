@@ -1,0 +1,65 @@
+diagram fmc-state "State Diagram Template"
+
+// Template for FMC state diagrams: states joined by directed transitions (->).
+// Copy it and delete what you don't need. Reference: docs/spec.md, "State diagrams".
+
+// ---------------------------------------------------------------- layout matrix
+// Same matrix as in block diagrams: repeated ids span cells, "." is empty, "..." an ellipsis.
+layout {
+  idle     running  running  running
+  .        running  running  running
+  stopped  .        failed   archived
+}
+
+// ---------------------------------------------------------------- states
+// state <id> ["Label"] [variant] [.class …] [{ … }]
+style state { shape: rounded }  // default shape for all states: rounded | circle
+style .start { start: true }  // start states: second, thinner outline inside
+
+state idle     "Idle" .start                           // start state via a class
+state stopped  "Stopped"
+state failed   "**Failed**\n_after 3 retries_" .error  // Markdown and line breaks
+state archived "Archived" variant { shape: circle }    // dashed outline; a circle
+
+// Sub-states: a state with its own layout (rounded rectangle, label on top).
+state running "Running" {
+  corner-radius: 12
+  layout {
+    fetch  build  test
+  }
+  state fetch "Fetch" { start: true }   // start state of the sub-machine (inline)
+  state build "Build"
+  state test  "Test" { shape: circle }
+  fetch -> build "sources ready"
+  build -> test
+}
+
+// ---------------------------------------------------------------- transitions
+// <from>[.side[_percent]] -> <to>[.side[_percent]] ["label"] [#name] [.class …] [{ … }]
+idle            -> running "start"                              // into the composite state
+running         -> idle "pause"                                 // a -> b and b -> a: two parallel lines
+build.bottom    -> build.bottom "cache hit"                     // self-loop on chosen sides
+test            -> archived "passed" #passed                    // crosses levels; named edge
+running         -> failed "error" .error { channel-at: start }
+failed          -> stopped "give up" { label: top }
+stopped         -> stopped "restart"                            // self-loop: out right, in at the top
+idle            -> stopped "shutdown" { align: idle stopped }   // label in the gap between the two
+failed.right_25 -> archived.left_25 "archive log"               // ports with a position (percent)
+
+// ---------------------------------------------------------------- styling
+// Priority (low to high): defaults, style state/edge, style .class, style <id>, inline { }.
+style title { font-size: 20 }
+style edge { color: #59636e }
+style .error { stroke: #cf222e; color: #cf222e; fill: #fdecea }
+style passed { stroke: #1a7f37; color: #1a7f37 }  // an edge, by its #name
+
+sizing { cell 130x60 gap 80 60 }
+
+// ---------------------------------------------------------------- title block
+titleblock {
+  project: Example Platform
+  description: Lifecycle of a build job, with sub-states.
+  date: 2026-12-15; version: 1.0
+  position: bottom left
+  frame: off
+}

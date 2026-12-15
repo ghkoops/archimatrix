@@ -236,7 +236,7 @@ Style
     }
 
 StyleSelector
-  = k:$("agent" / "storage" / "state" / "entity" / "relation" / "transition" / "place" / "nop" / "lane" / "edge" / "title" / "partition") !IdChar { return k; }
+  = k:$("agent" / "storage" / "channel" / "state" / "entity" / "relation" / "transition" / "place" / "nop" / "lane" / "edge" / "title" / "partition") !IdChar { return k; }
   / "." name:ClassName { return { class: name }; }
   / id:QualifiedId { return { id }; }
 

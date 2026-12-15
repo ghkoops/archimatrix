@@ -1,0 +1,132 @@
+diagram fmc-petri "Petri Net Template"
+
+// Template for FMC Petri nets (dynamic structures): transitions and places joined by arcs.
+// Copy it and delete what you don't need. Reference: docs/spec.md, "Petri nets".
+
+// ---------------------------------------------------------------- layout matrix
+// Lanes side by side; each lane has its own layout. Default sizing is small: cell 120x28.
+layout {
+  client  server  workers
+}
+
+// ---------------------------------------------------------------- swimlanes
+// lane <id> "Agent" { layout … }: no box, the agent's name on top, dashed divider.
+lane client "Client" {
+  layout {
+    ready
+    send
+    .
+    .
+    .
+    .
+    wait
+    render
+  }
+  place      ready  "idle" marked              // a token; the label is an annotation (right)
+  transition send   "send request"
+  place      wait   "waiting" { label: left }
+  transition render "render **page**"          // Markdown in labels
+}
+
+lane server "Server" {
+  layout {
+    inbox   mutex
+    accept  accept  // a transition spanning two columns: a bar (join)
+    p1      .
+    handle  .
+    p2      .
+    fork    fork    // a bar (fork)
+    out     log
+    reply   .
+  }
+  place      inbox  { capacity: 5 }                 // multi-token place: "cap. 5"
+  place      mutex  "mutex" marked { label: top }
+  transition accept "accept"
+  place      p1
+  transition handle "parse" "route" "..." "answer"  // compact sequence; "..." = ⋮ row
+  place      p2
+  nop        fork                                   // NOP: a small empty bar
+  place      out    { capacity: inf }               // unlimited capacity: double circle
+  place      log    stack                           // stack place (S)
+  transition reply  "send reply"
+}
+
+// Stacked lane: n instances of the agent.
+lane workers "Worker" stacked {
+  layout {
+    jobs
+    job
+    done
+  }
+  place jobs return  // return place (R)
+
+  // Transition-bordered subnet: grey rectangle, title top left.
+  transition job "process job" {
+    layout {
+      start   .
+      c       .
+      fast    slow
+      merged  .
+      end     end
+    }
+    nop        start
+    place      c
+    transition fast   "cached"
+    transition slow   "compute" variant  // dashed outline
+    place      merged
+    nop        end
+    start  -> c
+    c      -> fast "hit"   // arc label: a condition
+    c      -> slow "miss"
+    fast   -> merged
+    slow   -> merged
+    merged -> end
+  }
+
+  // Place-bordered subnet: grey rounded rectangle.
+  place done "results" {
+    layout {
+      r1  ...  rn  // ellipsis: more of the same
+    }
+    place r1
+    place rn
+  }
+}
+
+// ---------------------------------------------------------------- arcs
+// <from>[.side[_percent]] -> <to>[.side[_percent]] ["condition"] [#name] [.class …] [{ … }]
+// Arcs connect a place with a transition (or NOP), never two of a kind.
+ready  -> send
+send   -> inbox
+send   -> wait
+inbox  -> accept { weight: 2 }                       // arc weight, drawn as [2]
+mutex  -> accept
+accept -> p1
+p1     -> handle
+handle -> p2
+p2     -> fork
+fork   -> out
+fork   -> log
+fork   -> mutex.right "release" { channel-at: end }  // port; condition near the end
+fork   -> jobs
+jobs   -> start
+end    -> r1
+out    -> reply
+reply  -> wait .reply
+wait   -> render
+render -> ready
+
+// ---------------------------------------------------------------- styling
+style title { font-size: 20 }
+style transition { fill: #ffffff }
+style place { stroke: #1f2328 }
+style lane { color: #0969da }
+style .reply { stroke: #1a7f37; color: #1a7f37 }
+
+sizing { cell 120x28 gap 30 22 }
+
+titleblock {
+  project: Example Platform
+  description: Request handling with a mutex, a worker pool and result places.
+  date: 2026-12-15; version: 1.0
+}

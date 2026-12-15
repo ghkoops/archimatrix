@@ -211,6 +211,18 @@
         <span id="status-metrics" class="mono-sm muted"></span>
       </footer>
 
+      <!-- Confirmation dialog (instead of the browser's confirm()). -->
+      <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <form method="dialog">
+          <h2 id="confirm-title"></h2>
+          <p id="confirm-message"></p>
+          <div class="dialog-actions">
+            <button class="btn" value="cancel" autofocus>Cancel</button>
+            <button class="btn primary" value="ok" id="confirm-ok"></button>
+          </div>
+        </form>
+      </dialog>
+
       <div id="toast" role="status" aria-live="polite" hidden>
         <svg class="icon"><use id="toast-icon" href="#i-check" /></svg>
         <span id="toast-text"></span>

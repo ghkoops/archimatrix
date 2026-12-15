@@ -1,0 +1,107 @@
+diagram fmc-block "Block Diagram Template"
+
+// Template for FMC block diagrams: every feature of the .am language in one file.
+// Copy it and delete what you don't need. Reference: docs/spec.md
+
+// ---------------------------------------------------------------- layout matrix
+// One line per row, cells separated by spaces. Repeating an id spans cells (any connected
+// shape: "logs" is an L), "." is an empty cell, "..." an ellipsis (more of the same).
+layout {
+  user    .    web     .     config
+  admin   .    api     .     backend
+  .       .    bus     .     cache
+  node_1  ...  node_m  logs  logs
+  .       .    .       .     logs
+}
+
+// ---------------------------------------------------------------- nodes
+// agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class …] [{ … }]
+// storage <id> ["Label"] [stacked] [variant] [.class …] [{ … }]
+agent   user   "Customer" human                 // human agent, figure on top
+agent   admin  "Operator" human left .critical  // figure left of the label; a class
+agent   web    "Web Server" stacked             // multiple instances
+agent   api    "**API** Gateway\n`REST`"        // Markdown and line breaks in labels
+storage config "Configuration" variant          // dashed outline: structure variance
+storage logs   "Logs" { corner-radius: 12 }     // L-shaped storage, less rounded corners
+
+// Inline attributes; align centers the cache under "worker" (nested in "backend").
+storage cache "Cache" { fill: #eef3ff; align: worker center }
+
+// Compound node: a scope with its own layout (compound agents: label top left by default).
+agent backend "Backend" {
+  label: top center
+  layout {
+    worker  queue
+  }
+  agent worker "Worker" stacked
+  // A storage can show a Markdown table: header, alignment row (:-- left, :-: center, --: right).
+  storage queue "Jobs" {
+    table-align: bottom center
+    table {
+      | id  | state     | tries |
+      | --- | :-------: | ----: |
+      | 1   | **done**  | 1     |
+      | 2   | _running_ | 3     |
+      | …   | …         | …     |
+    }
+  }
+  worker <-> queue "take"
+}
+
+// Shared channel: one channel circle that several agents use, joined with "--".
+// responder: makes it a request/response channel (R marker pointing to that agent).
+channel bus "events" { responder: api }
+
+// ---------------------------------------------------------------- templates
+// A reusable node body with parameters (one with a default may be left out). Ids inside
+// are scoped per instance: node_1.svc, node_m.svc.
+template node(name, os = "Linux") {
+  label: bottom left
+  layout {
+    svc  disk
+  }
+  agent   svc  "{name}\n({os})"
+  storage disk "Disk"
+  svc -> disk "write"
+}
+
+agent node_1 "Node 1" { use node("Agent 1") }
+agent node_m "Node m" { use node("Agent m", "Windows") }
+
+// ---------------------------------------------------------------- edges
+// <from>[.side[_percent]] <op> <to>[.side[_percent]] ["label"] [#name] [.class …] [{ … }]
+user              -R> web "HTTPS"                                  // request/response channel (R▶ to web)
+admin             <R- api "admin API" { r-marker: top }            // reversed: api requests, admin responds
+web               -o- api "internal" { align: web api }            // channel, centered in the gap web/api
+web               <-  config "read"                                // read access
+api               -o- backend "jobs" { label: top }                // label above the line
+worker            <-> cache "modify"                               // modify access (two arcs)
+api               --  bus                                          // arcs to the shared channel
+node_1.svc.top    --  bus #sub_1                                   // port (top side); named edge
+node_m.svc.top_25 --  bus                                          // port at 25 % of the top side
+node_m            ->  logs "ship" .critical { channel-at: start }  // class; label near the start
+
+// ---------------------------------------------------------------- styling
+// Priority (low to high): defaults, style <kind>, style .class, style <id>, inline { }.
+style title { color: #1f2328; font-size: 20 }
+style agent { font: "Helvetica" 13 }
+style storage { fill: #fbfbfd }
+style channel { font-size: 11 }
+style edge { color: #59636e }
+style .critical { stroke: #c0392b; color: #c0392b }
+style web { fill: #fff8e6 }
+style sub_1 { stroke: #0969da }  // an edge, by its #name
+
+// All sizes are minimums: tracks grow with their content.
+sizing { cell 150x70 gap 70 50 rows 70 70 40 padding 24 }
+
+// ---------------------------------------------------------------- title block
+titleblock {
+  project: Example Platform
+  description: All block diagram elements: agents, storages, channels, nesting, tables and templates.
+  company: ACME Corp.
+  creator: J. Smith; reviewer: J. Doe
+  date: 2026-12-15; version: 1.0
+  position: bottom right
+  frame: on
+}

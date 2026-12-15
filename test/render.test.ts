@@ -188,6 +188,12 @@ describe("shared channels", () => {
     expect(svg).not.toContain(">R</text>");
   });
 
+  it("styles all channel nodes with style channel", () => {
+    const { svg, diagnostics } = render(src() + "style channel { stroke: #c0392b; font-size: 14 }\n");
+    expect(diagnostics).toEqual([]);
+    expect(svg).toMatch(/<circle[^>]*stroke="#c0392b"/);
+  });
+
   it("draws the R marker for a responder", () => {
     const { svg, diagnostics } = render(src(" { responder: t }"));
     expect(diagnostics).toEqual([]);

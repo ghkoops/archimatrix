@@ -1,0 +1,91 @@
+diagram fmc-er "ER Diagram Template"
+
+// Template for FMC entity relationship diagrams (value range structures).
+// Copy it and delete what you don't need. Reference: docs/spec.md, "ER diagrams".
+
+// ---------------------------------------------------------------- layout matrix
+layout {
+  private   .  customer  .        .        .  warehouse
+  .         .  .         .        ship     .  .
+  business  .  order     .        pay      .  invoice
+  .         .  .         .        bank     .  .
+  .         .  catalog   catalog  catalog  .  .
+  .         .  license   .        .        .  .
+}
+
+// ---------------------------------------------------------------- entity sets
+// entity <id> ["Name"] [structure] [variant] [.class …] [{ … }]
+template address() {
+  attribute "street"
+  attribute "city"
+}
+
+entity customer "Customer" {  // attributes: one "attribute" line each ...
+  attribute "name"
+  use address()  // ... also from a template
+}
+entity invoice   "Invoice\n- number\n- date"    // ... or as a Markdown list in the name
+entity order     "Order"
+entity private   "Private Customer"
+entity business  "Business Customer"
+entity warehouse "Warehouse" { shape: circle }
+entity license   "License" variant              // dashed outline
+entity bank      "Bank"
+
+// Structure entity set (dashed outline) around entity sets and relations.
+entity catalog "Catalog" structure {
+  layout {
+    product  belongs  category
+  }
+  // Nested entity sets: partitioning of "product" into subsets.
+  entity product "Product" {
+    layout {
+      digital  physical
+    }
+    entity digital  "Digital"
+    entity physical "Physical"
+  }
+  relation belongs  "belongs to" { arrow: category }  // n-ary relation node, 1:n toward category
+  entity   category "Category"
+  belongs -- product
+  belongs -- category
+}
+
+// ---------------------------------------------------------------- relations
+// Between two entity sets: an edge with a small square on it.
+//   a -- b  n:m      a -> b  1:n (arrow toward b)      a <- b  1:n the other way      a <-> b  1:1
+customer  ->  order "places" { card-to: 0..n; role-from: buyer }  // cardinality and role
+customer  --  customer "refers" { card-to: 0..1 }                 // recursive relation (loop)
+warehouse <-  invoice "issued by"
+digital   <-> license "unlocks"
+
+// n-ary relation: a node with plain arcs (--) to its participants; label: moves its name.
+relation ship "shipment" { arrow: order; label: top }
+ship -- order
+ship -- warehouse
+ship -- invoice { card-to: 0..1 }
+
+// Reified relation: a circle around the square; it is an entity set itself.
+relation pay "payment" reified { arrow: both }  // 1:1 between its two participants
+pay  -- order
+pay  -- invoice
+bank -> pay "settles" { role-from: "payment provider" }  // the reified relation takes part
+
+// Orthogonal partitioning: an independent split of an entity set (triangle on its border).
+partition customer.left: private business "type"
+
+// ---------------------------------------------------------------- styling
+style title { font-size: 20 }
+style entity { fill: #ffffff }
+style relation { color: #59636e }
+style partition { stroke: #8250df; color: #8250df }
+style edge { color: #59636e }
+style license { stroke: #9a6700 }
+
+sizing { cell 140x60 gap 60 50 }
+
+titleblock {
+  project: Example Platform
+  description: Customers, orders and the product catalog.
+  date: 2026-12-15; version: 1.0
+}

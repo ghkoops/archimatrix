@@ -1,13 +1,12 @@
-diagram fmc-block "FMC notation"
+diagram fmc-block "Notation - Basic Elements"
 
-// One row per element of the FMC block diagram reference sheet.
 layout {
   a1  .  s1
   a2  .  s2
   a3  .  s3
   b1  .  b2
   c1  .  c2
-  h   .  .
+  h   .  a4
 }
 
 agent   a1 "A"
@@ -21,11 +20,12 @@ agent   b2 "A2"
 agent   c1 "A1"
 agent   c2 "A2"
 agent   h  "Admin" human
+agent   a4 "Multiple Agents" stacked
 
 a1 <-  s1 "read"
 a2 ->  s2 "write"
 a3 <-> s3 "modify"
-b1 -o- b2
-c1 -R> c2 "HTTP"
+b1 -o- b2 "biderectional communication"
+c1 -R> c2 "Request / Response e.g. HTTP"
 
 sizing { cell 90x44 gap 110 24 }
