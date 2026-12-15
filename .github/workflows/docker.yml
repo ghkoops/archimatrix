@@ -1,0 +1,74 @@
+name: Publish Docker image
+
+# Builds the live editor image (Dockerfile) and pushes it to the GitHub Container Registry:
+#   docker run --rm -p 8181:8181 ghcr.io/<owner>/archimatrix
+# Runs on the same release tags as the npm publish (`npm version … && git push --follow-tags`).
+# A manual run builds the current branch; with "push" unchecked it only checks that the image builds.
+# The first push creates the package as private: make it public once under
+# Package settings → Change visibility.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      push:
+        description: Push the image to ghcr.io (otherwise build only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write # push to ghcr.io with GITHUB_TOKEN
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Registry names must be lower case.
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          # v1.2.3 → 1.2.3, 1.2 and latest; every image also gets sha-<commit>.
+          # A manual run on a branch is tagged with the branch name.
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=ref,event=branch
+            type=sha
+          labels: |
+            org.opencontainers.image.title=archimatrix editor
+            org.opencontainers.image.description=Live editor for archimatrix (.am) diagrams: SVG, PNG and ASCII
+
+      - name: Set up QEMU (arm64 build)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: github.event_name == 'push' || inputs.push
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' || inputs.push }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
