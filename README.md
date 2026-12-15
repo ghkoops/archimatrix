@@ -199,11 +199,21 @@ Rendered elements get `data-processed="true"` (skipped by later `run()` calls) a
 
 ## Development
 
-```
+```sh
 npm install
-npm test          # generates the parser, runs vitest
-npm run build     # dist/ (ESM + CJS + d.ts, CLI)
-npm link          # put `archimatrix` on your PATH (needed for autocomplete)
+npm test                # generates the parser, runs vitest
+npm run build           # dist/ (ESM + CJS + d.ts, CLI)
+npm link                # put `archimatrix` on your PATH (needed for autocomplete)
+npm run web             # runs the live editor (localhost:8181)
+npm run docker          # runs the live editor in docker (localhost:8181)
+npm run docker:build    # build the image
+npm run docker:run      # run the image
 ```
 
 The grammar lives in `src/syntax/am.peggy`. `npm run gen` generates the parser from it into `src/syntax/generated/`, which is git-ignored.
+
+Bump version and release
+```sh
+npm version patch
+git push --follow-tags
+```

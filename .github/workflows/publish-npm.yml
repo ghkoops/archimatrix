@@ -1,8 +1,11 @@
 name: Publish to npm
 
+# Release: `npm version patch|minor|major && git push --follow-tags`.
+# The pushed tag runs tests, publishes to npm and creates the GitHub release in one go
+# (a release created here with GITHUB_TOKEN would not trigger a separate workflow).
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -11,8 +14,8 @@ on:
         default: false
 
 permissions:
-  contents: read
-  id-token: write
+  contents: write  # create the GitHub release
+  id-token: write  # npm Trusted Publishing (OIDC); keep this file name, npm is bound to it
 
 jobs:
   publish:
@@ -39,6 +42,15 @@ jobs:
       - name: Build package
         run: npm run build
 
+      - name: Check tag matches package.json version
+        if: github.ref_type == 'tag'
+        run: |
+          expected="v$(node -p 'require("./package.json").version')"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version ($expected)"
+            exit 1
+          fi
+
       - name: Publish to npm (Trusted Publishing / OIDC)
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
@@ -46,3 +58,9 @@ jobs:
           else
             npm publish --provenance --access public
           fi
+
+      - name: Create GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --generate-notes --verify-tag
