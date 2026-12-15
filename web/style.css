@@ -205,6 +205,11 @@ main {
   opacity: 0.45;
 }
 
+/* A newer version is being rendered (in the background; the editor stays usable). */
+#preview.rendering {
+  cursor: progress;
+}
+
 /* Fit to the pane by default; click the preview for the natural size. */
 #preview svg {
   max-width: 100%;

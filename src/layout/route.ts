@@ -307,18 +307,38 @@ function candidates(
       const p2 = portB(toSide);
       const xs = [...lanes.x, (p1.x + p2.x) / 2];
       const ys = [...lanes.y, (p1.y + p2.y) / 2];
+      const na = normal(fromSide);
+      const nb = normal(toSide);
+      // U / detour shapes: leave, cross over in a lane, come back in. Only the ones that can
+      // leave and enter along the sides' normals: the first one starts horizontally unless its
+      // lane x is the port's (then that zero-length step drops out in simplify), and ends
+      // vertically unless its lane y is the target port's; the second one the other way round.
+      // Others would fail the check below anyway; skipping them early saves building them
+      // (there are lanes × lanes of each), and keeps the order of the rest.
+      const same = (u: number, v: number) => Math.abs(u - v) < 0.01;
+      const uShapes: Point[][] = [];
+      for (const x of xs) {
+        if (na.x === 0 && !same(x, p1.x)) continue;
+        for (const y of ys) {
+          if (nb.y === 0 && !same(y, p2.y)) continue;
+          uShapes.push([p1, { x, y: p1.y }, { x, y }, { x: p2.x, y }, p2]);
+        }
+      }
+      for (const x of xs) {
+        if (nb.x === 0 && !same(x, p2.x)) continue;
+        for (const y of ys) {
+          if (na.y === 0 && !same(y, p1.y)) continue;
+          uShapes.push([p1, { x: p1.x, y }, { x, y }, { x, y: p2.y }, p2]);
+        }
+      }
       const raw: Point[][] = [
         [p1, p2],
         [p1, { x: p2.x, y: p1.y }, p2],
         [p1, { x: p1.x, y: p2.y }, p2],
         ...xs.map((x) => [p1, { x, y: p1.y }, { x, y: p2.y }, p2]),
         ...ys.map((y) => [p1, { x: p1.x, y }, { x: p2.x, y }, p2]),
-        // U / detour shapes: leave, cross over in a lane, come back in.
-        ...xs.flatMap((x) => ys.map((y) => [p1, { x, y: p1.y }, { x, y }, { x: p2.x, y }, p2])),
-        ...xs.flatMap((x) => ys.map((y) => [p1, { x: p1.x, y }, { x, y }, { x, y: p2.y }, p2])),
+        ...uShapes,
       ];
-      const na = normal(fromSide);
-      const nb = normal(toSide);
       for (const r of raw) {
         const pts = simplify(r);
         if (pts.length < 2 || !leaves(pts[0]!, pts[1]!, na) || !leaves(pts[pts.length - 1]!, pts[pts.length - 2]!, nb)) {
@@ -403,11 +423,23 @@ function best(
 ): { points: Point[]; cost: number } {
   let winner = cands[0]!.points;
   let min = Infinity;
+  // Penalties are never negative: length and bends alone are a lower bound of the cost. A
+  // candidate whose bound already exceeds the best cost so far can't win and is skipped, and
+  // scoring stops as soon as the cost so far plus the length still to come exceeds it. The
+  // margin keeps near-ties (rounding) fully scored, so the winner is the same as without pruning.
+  const SLACK = 1e-6;
   for (const { points: c, penalty } of cands) {
     const segs = segments(c);
+    const lens = segs.map((s) => Math.hypot(s[1].x - s[0].x, s[1].y - s[0].y));
+    const bends = (segs.length - 1) * 40;
+    let rest = lens.reduce((sum, l) => sum + l, 0);
+    if (penalty + rest + bends > min + SLACK) continue;
     let cost = penalty;
-    for (const s of segs) {
-      cost += Math.hypot(s[1].x - s[0].x, s[1].y - s[0].y);
+    let pruned = false;
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i]!;
+      cost += lens[i]!;
+      rest -= lens[i]!;
       for (const o of obstacles) if (crossesInterior(s, o)) cost += CROSSING;
       for (const p of placed) {
         if (overlaps(s, p)) cost += 2_000;
@@ -416,8 +448,13 @@ function best(
       for (const m of markers) if (crossesInterior(s, m)) cost += 1_500;
       // Running through a compound node's label is ugly, but cheaper than a long detour.
       for (const h of headers) if (crossesInterior(s, h)) cost += 300;
+      if (cost + rest + bends > min + SLACK) {
+        pruned = true;
+        break;
+      }
     }
-    cost += (segs.length - 1) * 40;
+    if (pruned) continue;
+    cost += bends;
     if (cost < min) {
       min = cost;
       winner = c;

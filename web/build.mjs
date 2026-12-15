@@ -12,15 +12,16 @@ const out = join(web, "dist");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
+// The page (app.js) and the render worker (worker.js), each with the library bundled in.
 await build({
-  entryPoints: [join(web, "src/main.ts")],
+  entryPoints: { app: join(web, "src/main.ts"), worker: join(web, "src/worker.ts") },
   bundle: true,
   minify: true,
   sourcemap: true,
   format: "iife",
   target: "es2022",
   platform: "browser",
-  outfile: join(out, "app.js"),
+  outdir: out,
 });
 
 for (const f of ["index.html", "style.css"]) copyFileSync(join(web, f), join(out, f));
@@ -34,4 +35,4 @@ const examples = readdirSync(join(root, "examples"))
 writeFileSync(join(out, "examples.json"), JSON.stringify(examples));
 copyFileSync(join(root, "docs/spec.md"), join(out, "spec.md"));
 
-console.log(`web/dist: app.js, ${examples.length} examples, spec`);
+console.log(`web/dist: app.js, worker.js, ${examples.length} examples, spec`);
