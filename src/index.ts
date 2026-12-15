@@ -68,9 +68,18 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
 
   // Report unknown style attributes once.
   const theme = options.theme ?? defaultTheme;
-  for (const r of model.styles) applyAttrs(theme.styles.agent, r.attrs, diagnostics);
-  for (const nd of model.nodes.values()) applyAttrs(theme.styles.agent, nd.attrs, diagnostics);
-  for (const e of model.edges) applyAttrs(theme.styles.edge, e.attrs, diagnostics);
+  // Rules for edges only (`style edge`, `style <edge name>`, a class only edges use) are checked as edge attributes.
+  const edgeNames = new Set(model.edges.flatMap((e) => (e.id === null ? [] : [e.id])));
+  const edgeClasses = new Set(model.edges.flatMap((e) => e.classes));
+  const nodeClasses = new Set([...model.nodes.values()].flatMap((n) => n.classes));
+  const ruleTarget = (sel: (typeof model.styles)[number]["selector"]): "node" | "edge" | null =>
+    sel === "edge" || (typeof sel === "object" && "id" in sel && edgeNames.has(sel.id)) ||
+    (typeof sel === "object" && "class" in sel && edgeClasses.has(sel.class) && !nodeClasses.has(sel.class))
+      ? "edge"
+      : null;
+  for (const r of model.styles) applyAttrs(theme.styles.agent, r.attrs, diagnostics, ruleTarget(r.selector));
+  for (const nd of model.nodes.values()) applyAttrs(theme.styles.agent, nd.attrs, diagnostics, "node");
+  for (const e of model.edges) applyAttrs(theme.styles.edge, e.attrs, diagnostics, "edge");
 
   const layout = layoutModel(model, options, diagnostics);
   diagnostics.sort((a, b) => (a.range?.start.offset ?? Infinity) - (b.range?.start.offset ?? Infinity));
@@ -174,10 +183,12 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
   const bounds = { x0: 0, y0: 0, x1: layout.width, y1: layout.height };
   /** Drawn areas outside node boxes (labels, markers): the title block must not cover them. */
   const extents: Box[] = [];
+  const routes = routeEdges(model, layout.boxes, layout.lanes, layout.headers, layout.shapes, layout.radii, layout.symbols);
   const ctx: RenderContext = {
     model,
     layout,
     theme,
+    routes,
     measure: options.measureText ?? estimateTextWidth,
     edgeStyle: (r) =>
       resolveStyle(theme, model.styles, r.edge.partition !== undefined ? "partition" : "edge", r.edge.id, r.edge.classes, r.edge.attrs),
@@ -211,7 +222,6 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
     ...nodes.map((nd) => type.renderNode(ctx, nd, layout.boxes.get(nd.id)!)),
     ...layout.ellipses.map((e) => ellipsisDots(e, theme.styles.agent.stroke)),
   ];
-  const routes = routeEdges(model, layout.boxes, layout.lanes, layout.headers, layout.shapes, layout.radii, layout.symbols);
   body.push(...routes.map((r) => type.renderEdge(ctx, r)));
 
   if (model.titleBlock) {

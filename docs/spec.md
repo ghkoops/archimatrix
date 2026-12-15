@@ -117,6 +117,7 @@ A leaf node keeps the nominal size of its span and is centered in its area. A ro
 ```
 agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class …] [{ … }]
 storage <id> ["Label"] [stacked] [variant] [.class …] [{ … }]
+channel <id> ["Label"] [.class …] [{ … }]
 ```
 
 A storage block may contain a `table { }` (see [Tables](#tables)).
@@ -133,6 +134,27 @@ FMC shapes (following the [FMC block diagram reference sheet](https://www.fmc-mo
 - agent: angular rectangle
 - storage: pill (fully rounded ends); edges end on the rounded outline
 - outlines of agents, storages and channel circles are heavier (`2`) than connections (`1`)
+
+### Shared channels
+
+`-o-` and `-R>` join exactly two agents. A channel that several agents use is a `channel` node: a channel circle in its own layout cell, joined to each agent with `--`:
+
+```
+layout {
+  node_1  .        tracker
+  .       torrent  .
+  node_m  .        .
+}
+channel torrent "torrent" { responder: tracker }
+node_1  -- torrent
+node_m  -- torrent
+torrent -- tracker
+```
+
+- The circle has the size of an edge's channel circle and sits in the middle of its cell; the label goes beside it, on the first of right, bottom, left, top that no arc attaches to (`label: <side>` picks one).
+- `responder: <agent>` makes it a request/response channel: the R marker sits beside the circle, its arrow pointing along the arc to that agent. It goes on a free side across that arc, or beside the arc itself when none is free; `r-marker: <side>` picks one. The responder must be joined to the channel.
+- Arcs are plain lines; a label on an arc is allowed. `--` in block diagrams only joins an agent and a channel node; other edges cannot end at a channel node. A channel joined to fewer than two agents gives a warning.
+- Channels cannot contain nodes and take no flags. `style channel { … }` styles all of them (default: like edge labels, font size `10`).
 
 ### Tables
 
@@ -176,6 +198,7 @@ storage orders "Orders" {
 | `<->` | modify access  | agent / storage | two directed edges in opposite directions (two arcs when straight, two parallel lines when bent) |
 | `-o-` | channel        | agent / agent   | line with a small circle |
 | `-R>` | request/response channel | agent / agent | circle plus a small `R▶` beside it; the triangle points from requester (`from`) to responder (`to`) |
+| `--`  | arc to a shared channel | agent / `channel` node | plain line (see [Shared channels](#shared-channels)) |
 | `<R-` | request/response channel, reversed | agent / agent | `a <R- b` is the same as `b -R> a` |
 
 Access edges need exactly one agent and one storage, in either order. Channels need two agents. `-r>` and `<r-` are accepted as `-R>` and `<R-`; `format` writes them in uppercase.
@@ -198,7 +221,7 @@ a.bottom -> b
 
 If several edges compete for the same side of a node, some of them have to take a detour. To avoid that, rearrange the matrix or pin the sides yourself.
 
-Channel circles and labels sit in the middle of the longest stretch of the path that crosses no box border. Parallel edges crossing the same gap line up: their channels and labels get the same height (vertical edges) or x position (horizontal edges), as long as each still fits between the borders. Use `align` (see Styling) to choose explicitly.
+Channel circles and labels sit in the middle of the longest stretch of the path that crosses no box border. Parallel edges crossing the same gap line up: their channels and labels get the same height (vertical edges) or x position (horizontal edges), as long as each still fits between the borders. Use `align` (see Styling) to choose explicitly, e.g. `align: <node> <node>` for the gap between two nodes.
 
 ## Title block
 
@@ -493,8 +516,9 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 | `label` | `label: top center`, `label: left`, `label: bottom end`: label position `top\|bottom\|left\|right\|center` with alignment `start\|center\|end` along that side (nodes default `center`; a direction works too: `bottom left` = `bottom start`, `right bottom` = `right end`). Defaults: leaf nodes `center`, compound agents `top start`, compound storages `top center`. Compound nodes reserve the label's space on that side; compound storages also reserve it on the opposite side, so the children sit centered between the rounded ends On edges: `top`/`bottom` for horizontal lines, `left`/`right` for vertical ones, `center` on the line; other sides keep the default (below / left). The alignment aligns multi-line text inside the label block (default: towards the line, centered above/below). On `-R>` the R marker moves to the other side |
 | `table-align` | storages with a table: `table-align: bottom right`, `table-align: left` (see [Tables](#tables)) |
 | `r-marker` | `-R>` edges: `r-marker: top\|bottom\|left\|right` puts the `R▶` marker on that side of the channel circle. Default: above horizontal and right of vertical lines, on the other side if the label is there; on a bend, a side the line doesn't use |
+| `responder` | `channel` nodes: `responder: <agent>` makes the shared channel a request/response channel towards that agent (see [Shared channels](#shared-channels)); `r-marker` on the channel node places its marker |
 | `channel-at` | edges: `channel-at: bend` puts the channel (and label) on the first bend of the path; `bend 2` on the second (the last one if there are fewer), `start` / `end` near the respective node, `middle` halfway along the path. Overrides automatic alignment and `align` |
-| `align` | nodes: `align: <node> <top\|bottom\|left\|right\|center\|middle …>` moves those sides of a node's box onto the same sides of another node, e.g. `align: fleet_images top` (the other node may be nested elsewhere). `center` / `middle` line up the horizontal / vertical center instead and keep the box's own size (`align: ready center`); where the box would leave its cell area it shrinks evenly on both sides. Per side: `align-top`, `align-bottom`, `align-left`, `align-right`, `align-center`, `align-middle: <node>`, so different sides can follow different nodes (`align-top: game_backups; align-bottom: fleet_images`). The box only shrinks within its own cell area; reaching outside it gives a warning. A node with children lays them out again inside its new box (a warning if they no longer fit); it cannot align with its own children or parents. Not available for non-rectangular (L/T/U) nodes. Edges: `align: <id>` puts the channel/label at the same height (vertical line) or x position (horizontal line) as the channel/label of the named edge (`#name`) or the center of the node `<id>`. It moves along the line, between the box borders it crosses; if the line has no matching point, the default position is kept. Unknown ids and circular references are errors. Node-only attributes (`align-top` …, `table-align`, `human-size`) give a warning on edges |
+| `align` | nodes: `align: <node> <top\|bottom\|left\|right\|center\|middle …>` moves those sides of a node's box onto the same sides of another node, e.g. `align: fleet_images top` (the other node may be nested elsewhere). `center` / `middle` line up the horizontal / vertical center instead and keep the box's own size (`align: ready center`); where the box would leave its cell area it shrinks evenly on both sides. Per side: `align-top`, `align-bottom`, `align-left`, `align-right`, `align-center`, `align-middle: <node>`, so different sides can follow different nodes (`align-top: game_backups; align-bottom: fleet_images`). The box only shrinks within its own cell area; reaching outside it gives a warning. A node with children lays them out again inside its new box (a warning if they no longer fit); it cannot align with its own children or parents. Not available for non-rectangular (L/T/U) nodes. The other node can also be a port, `<node>.<side>[_<percent>]`, which stands for that point on its outline: `align: node_1.fleet_agent.right_75 middle` centers a node on the point where an edge from `right_75` leaves, so that edge runs straight. Small fixed-size nodes (channels, places, relation squares, NOPs) keep their size and move instead: the named side onto the other node's side (both of `top`/`bottom` or `left`/`right`: centered between them), `center` / `middle` onto its center; they too stay within their cell area. Edges: `align: <id>` puts the channel/label at the same height (vertical line) or x position (horizontal line) as the channel/label of the named edge (`#name`) or the center of the node `<id>`. `align: <node> <node>` puts it in the middle of the gap between the facing sides of the two nodes instead, e.g. `align: node game_files` for every line running from `node` down to `game_files`, wherever inside them the lines start and end (on an axis where the nodes overlap, halfway between their centers). It moves along the line, between the box borders it crosses; if the line has no matching point, the default position is kept. Unknown ids and circular references are errors. Node-only attributes (`align-top` …, `table-align`, `human-size`) give a warning on edges |
 | `corner-radius` | `corner-radius: 12`. On edges: rounded bends (default `8`; `0` = sharp). On storages: corner radius of the outline, capped at a pill (default: as round as possible). Agents are always angular; setting it on an agent gives a warning |
 | `human-size` | `human-size: 40` (height of the human figure in px, default `40`) |
 | `shape` | state diagrams: `shape: rounded\|circle` for states (default `rounded`); `style state { shape: circle }` for all of them |

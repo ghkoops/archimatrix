@@ -177,11 +177,12 @@ function drawLane(g: Grid, n: ModelNode, b: Box, layout: LayoutResult, model: Mo
   }
 }
 
-/** Small nodes: relation `[ ]`, place `( )` / `(*)` / `(S)` / `(R)`, NOP `[=]`; label beside it. */
+/** Small nodes: relation `[ ]`, place `( )` / `(*)` / `(S)` / `(R)`, NOP `[=]`, shared channel `(O)`; label beside it. */
 function drawRelation(g: Grid, n: ModelNode, b: Box, layout: LayoutResult) {
   const [r, c] = [row(b.y + b.h / 2), col(b.x + b.w / 2)];
   const glyph =
     n.kind === "nop" ? "[=]" :
+    n.kind === "channel" ? "(O)" :
     n.kind === "place" ? (n.flags.includes("marked") ? "(*)" : n.flags.includes("stack") ? "(S)" : n.flags.includes("return") ? "(R)" : "( )") :
     "[ ]";
   [...glyph].forEach((ch, i) => g.set(r, c - 1 + i, ch, true));

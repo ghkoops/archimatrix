@@ -100,10 +100,10 @@ Try it online at **[ghkoops.github.io/archimatrix](https://ghkoops.github.io/arc
 To run it locally or self-host:
 
 ```
-npm run web            # build and serve on http://localhost:8080
-npm run docker         # build the image and run it: http://localhost:8080
+npm run web            # build and serve on http://localhost:8181
+npm run docker         # build the image and run it: http://localhost:8181
 npm run docker:build   # docker build -t archimatrix-editor .
-npm run docker:run     # docker run --rm -p 8080:8080 archimatrix-editor
+npm run docker:run     # docker run --rm -p 8181:8181 archimatrix-editor
 ```
 
 The editor remembers your last diagram in the browser (localStorage); first visits start with an example. `PORT` and `HOST` change where the server listens.
@@ -113,7 +113,14 @@ The editor remembers your last diagram in the browser (localStorage); first visi
 Works in Node and the browser. The library code imports nothing at runtime (only the CLI uses oclif), so browser bundles stay small.
 
 ```ts
-import { renderSvg, render, renderAscii, parse, format, formatDiagnostics } from "archimatrix";
+import {
+  renderSvg,
+  render,
+  renderAscii,
+  parse,
+  format,
+  formatDiagnostics,
+} from "archimatrix";
 
 const svg = renderSvg(source); // throws AmError (with .diagnostics) on errors
 
@@ -135,6 +142,7 @@ const png = renderPng(source, { scale: 2 }); // Buffer; throws AmError on errors
 ```
 
 Options:
+
 - `width`, `height`, `scale`: output size (only one of width/height: aspect ratio kept; both: fit inside).
 - `theme`: override colors and fonts.
 - `measureText(text, size, family)`: exact text widths (e.g. from a canvas). The default is a deterministic estimate.
@@ -167,18 +175,24 @@ API (global `archimatrix`, or the module's exports):
 
 ```js
 archimatrix.initialize({
-  startOnLoad: true,      // render on page load
-  selector: ".archimatrix, pre > code.language-archimatrix, pre > code.language-am",
-  responsive: true,       // SVGs at most as wide as their container
-  showErrors: true,       // error text in place of a broken diagram
-  renderOptions: {},      // theme, width, height, scale, measureText
+  startOnLoad: true, // render on page load
+  selector:
+    ".archimatrix, pre > code.language-archimatrix, pre > code.language-am",
+  responsive: true, // SVGs at most as wide as their container
+  showErrors: true, // error text in place of a broken diagram
+  renderOptions: {}, // theme, width, height, scale, measureText
 });
-archimatrix.run();                                   // render (new) matching elements now
-archimatrix.run({ querySelector: ".diagram", onError: (el, diagnostics) => {} });
-archimatrix.renderTo(element, source);               // (re)render into an element; returns errors
-archimatrix.render(source);                          // { svg, diagnostics }, no DOM
-archimatrix.renderSvg(source);                       // SVG string or throws
-archimatrix.renderAscii(source);  archimatrix.format(source);  archimatrix.version;
+archimatrix.run(); // render (new) matching elements now
+archimatrix.run({
+  querySelector: ".diagram",
+  onError: (el, diagnostics) => {},
+});
+archimatrix.renderTo(element, source); // (re)render into an element; returns errors
+archimatrix.render(source); // { svg, diagnostics }, no DOM
+archimatrix.renderSvg(source); // SVG string or throws
+archimatrix.renderAscii(source);
+archimatrix.format(source);
+archimatrix.version;
 ```
 
 Rendered elements get `data-processed="true"` (skipped by later `run()` calls) and keep their source in `data-source`. A `<pre>` is replaced by a `<div>` with the same attributes. With a bundler, `import { run, renderTo } from "archimatrix/browser"` (it also renders on load unless `initialize({ startOnLoad: false })` is called first).

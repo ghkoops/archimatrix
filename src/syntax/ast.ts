@@ -68,7 +68,7 @@ export interface Sizing {
  * `agent`/`storage`: FMC block diagrams; `state`: FMC state diagrams; `entity`/`relation`: FMC ER
  * diagrams; `transition`/`place`/`nop`/`lane`: FMC Petri nets.
  */
-export type NodeKind = "agent" | "storage" | "state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane";
+export type NodeKind = "agent" | "storage" | "channel" | "state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane";
 /**
  * `reified`: relation drawn inside a circle (an entity set); `structure`: dashed structure entity set;
  * `marked`: place with a token; `stack` / `return`: stack and return places of Petri nets.

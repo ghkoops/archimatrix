@@ -173,3 +173,46 @@ describe("title", () => {
     expect(render(`diagram fmc-block "T"\nagent title\nstyle title { fill: #eee }\n`).svg).toContain('fill="#eee"');
   });
 });
+
+describe("shared channels", () => {
+  const src = (extra = "", arcs = "a -- ch\nb -- ch\nch -- t\n") =>
+    `diagram fmc-block\nlayout {\n  a  .   t\n  .  ch  .\n  b  .   .\n}\nagent a\nagent b\nagent t\nchannel ch "torrent"${extra}\n${arcs}`;
+
+  it("draws one channel circle joined to every agent, without arrowheads", () => {
+    const { svg, diagnostics } = render(src());
+    expect(diagnostics).toEqual([]);
+    expect(svg!.match(/<circle/g)).toHaveLength(1);
+    expect(svg).toContain('class="am-channel"');
+    expect(svg!.match(/class="am-edge"/g)).toHaveLength(3);
+    expect(svg).toContain(">torrent</tspan>");
+    expect(svg).not.toContain(">R</text>");
+  });
+
+  it("draws the R marker for a responder", () => {
+    const { svg, diagnostics } = render(src(" { responder: t }"));
+    expect(diagnostics).toEqual([]);
+    expect(svg!.match(/>R<\/text>/g)).toHaveLength(1);
+  });
+
+  it("checks channel arcs and the responder", () => {
+    const msgs = (extra: string, arcs?: string) => render(src(extra, arcs)).diagnostics.map((d) => d.message);
+    expect(msgs(" { responder: nope }")).toEqual([expect.stringMatching(/responder "nope" is not connected to channel "ch"/)]);
+    expect(msgs("", "a -- ch\n")).toEqual([expect.stringMatching(/Channel "ch" connects only one agent/)]);
+    expect(msgs("", "a -- ch\nb -- ch\na -o- ch\n")).toContainEqual(expect.stringMatching(/Connect agents to channel "ch" with "--"/));
+    expect(msgs("", "a -- ch\nb -- ch\na -- b\n")).toContainEqual(expect.stringMatching(/except between an agent and a channel node/));
+    expect(render(`diagram fmc-block\nagent a\nagent b\nstorage s\nchannel ch\na -- ch\nb -- ch\ns -- ch\n`).diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringMatching(/Channel "ch" can only connect agents, but "s" is a storage/),
+    );
+    expect(render(`diagram fmc-block\nagent a { responder: b }\nagent b\n`).diagnostics.map((d) => d.message)).toEqual([
+      expect.stringMatching(/"responder" only applies to channel nodes/),
+    ]);
+    expect(render(`diagram fmc-state\nchannel c\n`).diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(/"channel" belongs to block diagrams/));
+  });
+
+  it("scopes the responder inside templates", () => {
+    const { diagnostics } = render(
+      `diagram fmc-block\nlayout {\n  n\n}\ntemplate t() {\n  layout {\n    a ch b\n  }\n  agent a\n  agent b\n  channel ch { responder: b }\n  a -- ch\n  ch -- b\n}\nagent n { use t() }\n`,
+    );
+    expect(diagnostics).toEqual([]);
+  });
+});

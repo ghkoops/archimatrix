@@ -185,12 +185,12 @@ export function routeEdges(
     out.push(labelSide ? { edge: e, points, anchor, labelSide } : { edge: e, points, anchor });
   }
   // Explicit `align: <id>` (style cascade; theme-independent).
-  const aligns = new Map<Edge, string>();
+  const aligns = new Map<Edge, { ref: string; gap: string | null }>();
   const ats = new Map<Edge, NonNullable<ReturnType<typeof resolveStyle>["channelAt"]>>();
   for (const e of model.edges) {
     const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs);
     if (st.channelAt) ats.set(e, st.channelAt);
-    else if (st.align) aligns.set(e, st.align);
+    else if (st.align) aligns.set(e, { ref: st.align, gap: st.alignGap });
     // Petri nets: conditions sit near the start of the arc (just after the place).
     else if (model.type === "fmc-petri" && e.label) ats.set(e, { at: "start", n: 1 });
   }
@@ -689,6 +689,16 @@ function anchorAt(points: Point[], at: { at: "start" | "middle" | "end" | "bend"
   }
 }
 
+/**
+ * Middle of the gap between two boxes, per axis: halfway between the facing sides where the
+ * boxes are apart on that axis (one above the other: y), otherwise halfway between their centers.
+ */
+function gapCenter(a: Box, b: Box): Point {
+  const axis = (a0: number, a1: number, b0: number, b1: number) =>
+    a1 <= b0 ? (a1 + b0) / 2 : b1 <= a0 ? (b1 + a0) / 2 : (a0 + a1 + b0 + b1) / 4;
+  return { x: axis(a.x, right(a), b.x, right(b)), y: axis(a.y, bottom(a), b.y, bottom(b)) };
+}
+
 /** Room a channel circle (plus a little air) needs from the ends of its stretch. */
 const ANCHOR_MARGIN = 14;
 
@@ -701,7 +711,7 @@ const ANCHOR_MARGIN = 14;
 function alignAnchors(
   routes: RoutedEdge[],
   stretches: Map<Edge, Stretch[]>,
-  aligns: Map<Edge, string>,
+  aligns: Map<Edge, { ref: string; gap: string | null }>,
   boxes: Map<string, Box>,
   pinned: Set<Edge>,
   auto = true,
@@ -710,10 +720,10 @@ function alignAnchors(
   const byId = new Map(routes.filter((r) => r.edge.id !== null).map((r) => [r.edge.id!, r]));
   // Edges aligned explicitly, or referenced by such an edge, don't take part in automatic alignment.
   const explicit = new Set<RoutedEdge>();
-  for (const [e, ref] of aligns) {
+  for (const [e, { ref, gap }] of aligns) {
     const r = routes.find((x) => x.edge === e);
     if (r) explicit.add(r);
-    const target = byId.get(ref);
+    const target = gap === null ? byId.get(ref) : undefined;
     if (target) explicit.add(target);
   }
   const order = routes
@@ -759,9 +769,13 @@ function alignAnchors(
   const resolve = (r: RoutedEdge, path: Set<RoutedEdge>) => {
     if (done.has(r) || path.has(r)) return;
     path.add(r);
-    const ref = aligns.get(r.edge);
+    const al = aligns.get(r.edge);
+    const ref = al?.ref;
     let target: Point | null = null;
-    if (ref !== undefined) {
+    if (al && al.gap !== null) {
+      const [a, b] = [boxes.get(al.ref), boxes.get(al.gap)];
+      if (a && b) target = gapCenter(a, b);
+    } else if (ref !== undefined) {
       const other = byId.get(ref);
       if (other) {
         resolve(other, path);

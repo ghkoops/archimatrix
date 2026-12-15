@@ -75,6 +75,23 @@ describe("validation", () => {
     ]);
   });
 
+  it("checks the gap form of edge align (align: <node> <node>)", () => {
+    const base = `agent a
+agent b
+agent c
+`;
+    const all = (src: string) => compile(`diagram fmc-block\n${base}${src}`).diagnostics.map((d) => d.message);
+    expect(all(`a -o- b { align: a c }\n`)).toEqual([]);
+    expect(errors(`${base}a -o- b { align: a nope }\n`)).toEqual([expect.stringMatching(/Unknown node "nope" in align/)]);
+    expect(errors(`${base}a -o- b #ab\nb -o- c { align: a ab }\n`)).toEqual([expect.stringMatching(/Unknown node "ab" in align \(the gap form takes two nodes/)]);
+    expect(errors(`${base}a -o- b { align: a a }\n`)).toEqual([expect.stringMatching(/two different nodes/)]);
+    expect(errors(`${base}a -o- b { align: a b c }\n`)).toEqual([expect.stringMatching(/takes an id, or two nodes/)]);
+    // Nodes still check their sides.
+    expect(compile(`diagram fmc-block\n${base}agent d { align: a c }\n`).diagnostics.map((d) => d.message)).toContainEqual(
+      expect.stringMatching(/Invalid side "c" in align/),
+    );
+  });
+
   it("warns about node-only attributes on edges", () => {
     const { diagnostics } = compile(`diagram fmc-block\nagent a\nagent b\na -o- b { align-right: b }\n`);
     expect(diagnostics.map((d) => d.message)).toEqual([expect.stringMatching(/"align-right" has no effect on edges/)]);

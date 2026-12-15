@@ -124,20 +124,31 @@ export const RELATION = { size: 22, along: 28, across: 16, gap: 6 };
 /** A plain (not reified) relation node: just the square, its qualifier beside it. */
 export const isRelationSquare = (n: ModelNode) => n.kind === "relation" && !n.flags.includes("reified");
 
+/** Shared channels of block diagrams (`channel` nodes): a circle as big as an edge's channel. */
+export const CHANNEL = { size: 16 };
+
+/** A port as an empty box: the point `pct` percent along `side` of `b` (left→right, top→bottom). */
+function portPoint(b: Box, side: "top" | "bottom" | "left" | "right", pct: number): Box {
+  const f = Math.min(100, Math.max(0, pct)) / 100;
+  if (side === "top" || side === "bottom") return { x: b.x + b.w * f, y: side === "top" ? b.y : b.y + b.h, w: 0, h: 0 };
+  return { x: side === "left" ? b.x : b.x + b.w, y: b.y + b.h * f, w: 0, h: 0 };
+}
+
 /** Petri net places and NOPs. */
 export const PETRI = { place: 16, bigPlace: 26, nopW: 28, nopH: 8, seqPad: 5, dotsRow: 14, minTransition: 60 };
 
 /**
  * Small fixed-size nodes, centered in their cell, label beside them (right by default):
- * relation squares, Petri net places (not subnets) and NOPs.
+ * relation squares, Petri net places (not subnets), NOPs and shared channels.
  */
 export function isSmall(n: ModelNode): boolean {
-  return isRelationSquare(n) || n.kind === "nop" || (n.kind === "place" && !n.children.length);
+  return isRelationSquare(n) || n.kind === "nop" || n.kind === "channel" || (n.kind === "place" && !n.children.length);
 }
 
 /** Size of a small node. */
 export function smallSize(n: ModelNode, s: Style): { w: number; h: number } {
   if (n.kind === "nop") return { w: PETRI.nopW, h: PETRI.nopH };
+  if (n.kind === "channel") return { w: CHANNEL.size, h: CHANNEL.size };
   if (n.kind === "place") {
     const d = s.capacity !== null ? PETRI.bigPlace : PETRI.place;
     return { w: d, h: d };
@@ -551,7 +562,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       const { w: dw, h: dh } = smallSize(child, s0);
       const box = { x: area.x + (area.w - dw) / 2, y: area.y + (area.h - dh) / 2, w: dw, h: dh };
       boxes.set(child.id, box);
-      radii.set(child.id, child.kind === "place" ? dw / 2 : 0);
+      radii.set(child.id, child.kind === "place" || child.kind === "channel" ? dw / 2 : 0);
       labels.set(child.id, wrap(child, Infinity));
       if (child.label) {
         const lines = labels.get(child.id)!;
@@ -668,7 +679,11 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       let [x0, y0, x1, y1] = [cell.x, cell.y, cell.x + cell.w, cell.y + cell.h];
       let cx: number | null = null;
       let cy: number | null = null;
-      for (const [side, id] of sides) {
+      const refs: Partial<Record<AlignSide, Box>> = {};
+      for (const [side, target] of sides) {
+        // A port (`agent.right_75`) aligns with that point on the node's outline.
+        const port = model.nodes.has(target) ? null : /^(.+)\.(top|bottom|left|right)(?:_(\d+(?:\.\d+)?))?$/.exec(target);
+        const id = port && model.nodes.has(port[1]!) ? port[1]! : target;
         const ref = model.nodes.get(id);
         if (!ref) {
           diagnostics.push(error(`Unknown node "${id}" in align`, loc));
@@ -683,13 +698,41 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
           continue;
         }
         resolve(ref, new Set(path));
-        const r = boxes.get(ref.id)!;
+        const whole = boxes.get(ref.id)!;
+        const r = port && id !== target ? portPoint(whole, port[2] as "top" | "bottom" | "left" | "right", port[3] === undefined ? 50 : Number(port[3])) : whole;
+        refs[side] = r;
         if (side === "top") y0 = r.y;
         if (side === "bottom") y1 = r.y + r.h;
         if (side === "left") x0 = r.x;
         if (side === "right") x1 = r.x + r.w;
         if (side === "center") cx = r.x + r.w / 2;
         if (side === "middle") cy = r.y + r.h / 2;
+      }
+      // Small fixed-size nodes (channels, places, relation squares, NOPs) keep their size and move
+      // instead: the named side onto the other node's side, center / middle onto its center.
+      if (isSmall(n)) {
+        const own = boxes.get(n.id)!;
+        const along = (lo: Box | undefined, hi: Box | undefined, mid: number | null, start: number, size: number, pos: (b: Box) => [number, number]) => {
+          if (lo && hi) return (pos(lo)[0] + pos(hi)[1] - size) / 2;
+          if (lo) return pos(lo)[0];
+          if (hi) return pos(hi)[1] - size;
+          return mid !== null ? mid - size / 2 : start;
+        };
+        const x = along(refs.left, refs.right, cx, own.x, own.w, (b) => [b.x, b.x + b.w]);
+        const y = along(refs.top, refs.bottom, cy, own.y, own.h, (b) => [b.y, b.y + b.h]);
+        const moved = {
+          x: Math.min(Math.max(x, cell.x), cell.x + cell.w - own.w),
+          y: Math.min(Math.max(y, cell.y), cell.y + cell.h - own.h),
+          w: own.w,
+          h: own.h,
+        };
+        if (Math.abs(moved.x - x) > 0.5 || Math.abs(moved.y - y) > 0.5) {
+          const what = sides.map(([side, id]) => `${side}: ${id}`).join(", ");
+          diagnostics.push(warning(`"${n.id}" can only move within its own cell area; align (${what}) reaches outside it`, loc));
+        }
+        placeLeaf(n, moved);
+        areas.set(n.id, cell);
+        return;
       }
       // center / middle: same center, own size; shrinks evenly to stay inside the cell area.
       const centered = (lo: number, hi: number, c: number, min: number, max: number): [number, number] | null => {

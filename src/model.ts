@@ -114,7 +114,7 @@ export function arcOwner(model: Model, e: Edge): string | null {
 
 /** The diagram type a node kind belongs to, for error messages. */
 export function kindHome(kind: ModelNodeKind): string {
-  if (kind === "agent" || kind === "storage") return "block diagrams (diagram fmc-block)";
+  if (kind === "agent" || kind === "storage" || kind === "channel") return "block diagrams (diagram fmc-block)";
   if (kind === "state") return "state diagrams (diagram fmc-state)";
   if (kind === "entity" || kind === "relation") return "ER diagrams (diagram fmc-er)";
   return "Petri nets (diagram fmc-petri)";
@@ -324,24 +324,39 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       for (const a of e.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to ER diagrams (diagram fmc-er)`, a.loc));
     }
   }
-  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape"]);
+  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape", "responder"]);
   for (const e of model.edges) {
     for (const a of e.attrs) {
       if (NODE_ONLY.has(a.key)) {
-        const hint = a.key.startsWith("align-") ? " (edges: align: <id>, or channel-at: start|middle|end|bend [n])" : "";
+        const hint = a.key.startsWith("align-") ? " (edges: align: <id>, align: <node> <node>, or channel-at: start|middle|end|bend [n])" : "";
         diagnostics.push(warning(`"${a.key}" has no effect on edges${hint}`, a.loc));
       }
     }
   }
 
-  // `align: <id>` on edges must name a node or another edge, without cycles.
+  // `align: <id>` on edges must name a node or another edge, without cycles;
+  // `align: <node> <node>` two different nodes (the gap between them).
   const alignOf = (e: Edge) => {
     const a = [...e.attrs].reverse().find((x) => x.key === "align");
-    return a ? { ref: String(a.values[0]), loc: a.loc } : null;
+    return a ? { ref: String(a.values[0]), refs: a.values.map(String), loc: a.loc } : null;
   };
   for (const e of model.edges) {
     const al = alignOf(e);
     if (!al) continue;
+    if (al.refs.length > 2) {
+      diagnostics.push(error(`align on an edge takes an id, or two nodes for the gap between them: align: <id> | align: <node> <node>`, al.loc));
+      continue;
+    }
+    if (al.refs.length === 2) {
+      const bad = al.refs.find((r) => !model.nodes.has(r));
+      if (bad !== undefined) {
+        const hint = edgeIds.has(bad) ? " (the gap form takes two nodes, not edges)" : "";
+        diagnostics.push(error(`Unknown node "${bad}" in align${hint}`, al.loc));
+      } else if (al.refs[0] === al.refs[1]) {
+        diagnostics.push(error(`align needs two different nodes to find the gap between them`, al.loc));
+      }
+      continue;
+    }
     if (!model.nodes.has(al.ref) && !edgeIds.has(al.ref)) {
       diagnostics.push(error(`Unknown id "${al.ref}" in align (name an edge with #name to align to it)`, al.loc));
       continue;
@@ -359,7 +374,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       }
       seen.add(cur);
       const next = alignOf(cur);
-      cur = next ? edgeIds.get(next.ref) : undefined;
+      cur = next && next.refs.length === 1 ? edgeIds.get(next.ref) : undefined;
     }
   }
 
@@ -367,6 +382,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
   // `style title { … }` the title, unless a node is called `title`.
   model.styles = model.styles.map((r) =>
     ((r.selector === "state" && model.type !== "fmc-state") ||
+      (r.selector === "channel" && model.type !== "fmc-block") ||
       ((r.selector === "entity" || r.selector === "relation") && model.type !== "fmc-er") ||
       ((r.selector === "transition" || r.selector === "place" || r.selector === "nop" || r.selector === "lane") && model.type !== "fmc-petri") ||
       r.selector === "title" ||
@@ -493,13 +509,21 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
   };
   collect(t.body);
   const id = (x: string) => local.get(x) ?? x;
+  /** An id, or a port of one (`fleet_agent.right_75`) in `align` values. */
+  const idOrPort = (x: string) => {
+    const m = /^(.+)(\.(?:top|bottom|left|right)(?:_\d+(?:\.\d+)?)?)$/.exec(x);
+    return local.has(x) || !m || !local.has(m[1]!) ? id(x) : `${id(m[1]!)}${m[2]}`;
+  };
   const text = (x: string) => x.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (m, name: string) => values.get(name) ?? m);
   const attr = (a: Attr): Attr => ({
     ...a,
     values: a.values.map((v, i) =>
-      typeof v !== "string" ? v : i === 0 && (a.key === "align" || a.key.startsWith("align-")) ? id(v) : text(v),
+      typeof v !== "string" ? v : i === 0 && (a.key === "align" || a.key.startsWith("align-")) ? idOrPort(v) : i === 0 && a.key === "responder" ? id(v) : text(v),
     ),
   });
+  // On edges every `align` value is an id (`align: a b`); on nodes the values after the first are sides.
+  const edgeAttr = (a: Attr): Attr =>
+    a.key === "align" ? { ...a, values: a.values.map((v) => (typeof v === "string" ? id(v) : v)) } : attr(a);
   const copy = (stmts: Statement[]): Statement[] =>
     stmts.map((s): Statement => {
       switch (s.kind) {
@@ -512,7 +536,7 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
             from: { ...s.from, id: id(s.from.id) },
             to: { ...s.to, id: id(s.to.id) },
             label: s.label === null ? null : text(s.label),
-            attrs: s.attrs.map(attr),
+            attrs: s.attrs.map(edgeAttr),
           };
         case "layout":
           return { ...s, rows: s.rows.map((r) => ({ ...r, cells: r.cells.map((c) => ({ ...c, id: c.id === null ? null : id(c.id) })) })) };

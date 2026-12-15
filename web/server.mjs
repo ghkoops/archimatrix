@@ -1,12 +1,12 @@
 // Static file server for the live editor (web/dist). No dependencies.
-//   PORT (default 8080), HOST (default 0.0.0.0)
+//   PORT (default 8181), HOST (default 0.0.0.0)
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const dir = fileURLToPath(new URL("./dist/", import.meta.url));
-const port = Number(process.env.PORT ?? 8080);
+const port = Number(process.env.PORT ?? 8181);
 const host = process.env.HOST ?? "0.0.0.0";
 
 const TYPES = {
@@ -28,9 +28,14 @@ createServer(async (req, res) => {
   }
   try {
     const body = await readFile(file);
-    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-cache" });
+    res.writeHead(200, {
+      "content-type": TYPES[extname(file)] ?? "application/octet-stream",
+      "cache-control": "no-cache",
+    });
     res.end(req.method === "HEAD" ? undefined : body);
   } catch {
     res.writeHead(404, { "content-type": "text/plain" }).end("Not found");
   }
-}).listen(port, host, () => console.log(`archimatrix editor on http://localhost:${port}`));
+}).listen(port, host, () =>
+  console.log(`archimatrix editor on http://localhost:${port}`),
+);

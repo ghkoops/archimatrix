@@ -219,6 +219,51 @@ describe("matrix layout", () => {
     expect(right!.anchor.p.y).toBeCloseTo(left!.anchor.p.y);
   });
 
+  it("moves small fixed-size nodes on align instead of shrinking them", () => {
+    const src = (attr: string) =>
+      `diagram fmc-block\nlayout {\n  a  ch\n  .  ch\n  b  ch\n}\nagent a\nagent b\nchannel ch { ${attr} }\na -- ch\nb -- ch\n`;
+    const bottom = compile(src("align-bottom: a"));
+    expect(bottom.diagnostics).toEqual([]);
+    const [a, ch] = [bottom.layout!.boxes.get("a")!, bottom.layout!.boxes.get("ch")!];
+    expect(ch.w).toBe(16);
+    expect(ch.y + ch.h).toBeCloseTo(a.y + a.h);
+    const middle = compile(src("align: a middle")).layout!.boxes.get("ch")!;
+    expect(middle.y + middle.h / 2).toBeCloseTo(a.y + a.h / 2);
+  });
+
+  it("aligns nodes with a port (align: a.right_75 middle)", () => {
+    const { layout, diagnostics } = compile(
+      `diagram fmc-block\nlayout {\n  a  ch\n  .  ch\n  b  ch\n}\nagent a\nagent b\nchannel ch { align: a.right_75 middle }\na.right_75 -- ch\nb -- ch\n`,
+    );
+    expect(diagnostics).toEqual([]);
+    const [a, ch] = [layout!.boxes.get("a")!, layout!.boxes.get("ch")!];
+    expect(ch.y + ch.h / 2).toBeCloseTo(a.y + a.h * 0.75);
+    expect(compile(`diagram fmc-block\nagent a\nagent b { align: a.right_75 top }\n`).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("aligns channels with the gap between two nodes (align: a b)", async () => {
+    const { routeEdges } = await import("../src/index.js");
+    // Staggered sources inside g: their lines only share the gap between g and h.
+    const { model, layout, diagnostics } = compile(
+      `diagram fmc-block\nlayout {\n  g g\n  h h\n}\nagent g {\n  layout {\n    x .\n    . y\n  }\n  agent x\n  agent y\n}\n` +
+        `storage h {\n  layout {\n    p q\n  }\n  storage p\n  storage q\n}\nx <-> p "bind" { align: g h }\ny <-> q "bind" { align: g h }\n`,
+    );
+    expect(diagnostics).toEqual([]);
+    const [xp, yq] = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii);
+    const [g, h] = [layout!.boxes.get("g")!, layout!.boxes.get("h")!];
+    const mid = (g.y + g.h + h.y) / 2;
+    expect(xp!.anchor.p.y).toBeCloseTo(mid);
+    expect(yq!.anchor.p.y).toBeCloseTo(mid);
+  });
+
+  it("scopes both nodes of a gap align in templates", () => {
+    const { model, diagnostics } = compile(
+      `diagram fmc-block\nlayout {\n  n\n}\ntemplate t() {\n  layout {\n    a\n    b\n  }\n  agent a\n  storage b\n  a -> b "w" { align: a b }\n}\nagent n { use t() }\n`,
+    );
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    expect(model!.edges[0]!.attrs.find((x) => x.key === "align")!.values).toEqual(["n.a", "n.b"]);
+  });
+
   it("attaches edges at a position along the side (a.bottom_25)", async () => {
     const { routeEdges } = await import("../src/index.js");
     const { model, layout, diagnostics } = compile(

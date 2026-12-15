@@ -1,7 +1,7 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, sequenceError, type Model, type ModelNode } from "../../model.js";
 import type { Box, TableLayout } from "../../layout/grid.js";
-import { DEFAULTS, figure, labelBlock, labelPlacement, placeLabel, storageRadius } from "../../layout/grid.js";
+import { DEFAULTS, figure, labelBlock, labelPlacement, placeLabel, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
 import { attrs, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
@@ -25,9 +25,16 @@ export const fmcBlock: DiagramType = {
   validate(model: Model): Diagnostic[] {
     const out: Diagnostic[] = [];
     for (const node of model.nodes.values()) {
-      if (node.kind !== "agent" && node.kind !== "storage") {
-        out.push(error(`"${node.kind}" belongs to ${kindHome(node.kind)}; block diagrams have agent and storage`, node.loc));
+      if (node.kind !== "agent" && node.kind !== "storage" && node.kind !== "channel") {
+        out.push(error(`"${node.kind}" belongs to ${kindHome(node.kind)}; block diagrams have agent, storage and channel`, node.loc));
         continue;
+      }
+      if (node.kind === "channel") {
+        validateChannel(model, node, out);
+        continue;
+      }
+      for (const a of node.attrs) {
+        if (a.key === "responder") out.push(warning(`"responder" only applies to channel nodes`, a.loc));
       }
       for (const a of node.attrs) {
         if (a.key === "shape" || a.key === "start") out.push(warning(`"${a.key}" only applies to state diagram nodes`, a.loc));
@@ -54,13 +61,25 @@ export const fmcBlock: DiagramType = {
     for (const p of model.partitions) out.push(error(`partition belongs to ER diagrams (diagram fmc-er)`, p.loc));
     for (const e of model.edges) {
       if (e.partition !== undefined) continue;
-      if (e.op === "--") {
-        out.push(error(`"--" belongs to ER diagrams; block diagrams use ->, <-, <->, -o- and -R>`, e.loc));
-        continue;
-      }
       const a = model.nodes.get(e.from.id);
       const b = model.nodes.get(e.to.id);
+      if (e.op === "--") {
+        // `--` joins an agent to a shared channel (a `channel` node).
+        if (!a || !b) continue; // reported by buildModel
+        const [ch, other] = a.kind === "channel" ? [a, b] : [b, a];
+        if (ch.kind !== "channel") {
+          out.push(error(`"--" belongs to ER diagrams, except between an agent and a channel node (channel <id>); block diagrams use ->, <-, <->, -o- and -R>`, e.loc));
+        } else if (other.kind !== "agent") {
+          out.push(error(`Channel "${ch.id}" can only connect agents, but "${other.id}" is a ${other.kind}`, e.loc));
+        }
+        continue;
+      }
       if (!a || !b) continue; // reported by buildModel
+      const ch = [a, b].find((x) => x.kind === "channel");
+      if (ch) {
+        out.push(error(`Connect agents to channel "${ch.id}" with "--" (the channel node is the channel itself)`, e.loc));
+        continue;
+      }
       if (a === b) {
         out.push(error(`Edge connects "${a.id}" to itself`, e.loc));
         continue;
@@ -86,6 +105,7 @@ export const fmcBlock: DiagramType = {
   renderNode(ctx: RenderContext, node: ModelNode, box: Box): string {
     const s = ctx.layout.styles.get(node.id)!;
     const lines = ctx.layout.labels.get(node.id) ?? wrapRich(node.label, Infinity, s, ctx.measure);
+    if (node.kind === "channel") return sharedChannel(ctx, node, box, lines, s);
 
     const stacked = node.flags.includes("stacked");
     const st = stacked ? DEFAULTS.stack : 0;
@@ -128,6 +148,7 @@ export const fmcBlock: DiagramType = {
     const parts: string[] = [];
 
     if (edge.op === "<->") return modifyAccess(ctx, route, s);
+    if (edge.op === "--") return channelArc(ctx, route, s);
 
     const headEnd = edge.op === "->";
     const headStart = edge.op === "<-";
@@ -196,6 +217,110 @@ export const fmcBlock: DiagramType = {
     return `<g${attrs({ class: "am-edge", "data-from": edge.from.id, "data-to": edge.to.id })}>${parts.join("")}</g>`;
   },
 };
+
+/** Ids of the agents joined to channel node `id` by `--` arcs. */
+function channelParticipants(model: Model, id: string): string[] {
+  const out: string[] = [];
+  for (const e of model.edges) {
+    if (e.op !== "--") continue;
+    if (e.from.id === id) out.push(e.to.id);
+    else if (e.to.id === id) out.push(e.from.id);
+  }
+  return out;
+}
+
+/** A shared channel: a leaf, joined to two or more agents, `responder` one of them. */
+function validateChannel(model: Model, node: ModelNode, out: Diagnostic[]) {
+  if (node.children.length) out.push(error(`A channel cannot contain other nodes ("${node.id}")`, node.loc));
+  if (node.table) out.push(error(`Only storages can have a table ("${node.id}" is a channel)`, node.table.loc));
+  if (node.attributes.length) out.push(error(`Attributes belong to entity sets of ER diagrams (diagram fmc-er)`, node.loc));
+  const seq = sequenceError(node);
+  if (seq) out.push(error(seq, node.loc));
+  for (const f of node.flags) out.push(error(`"${f}" is not available on channels ("${node.id}")`, node.idLoc));
+  const agents = channelParticipants(model, node.id);
+  if (new Set(agents).size < 2) {
+    out.push(warning(`Channel "${node.id}" connects ${agents.length ? "only one agent" : "no agents"}; join two or more with "--" (or use -o- / -R> between two agents)`, node.idLoc));
+  }
+  const at = [...node.attrs].reverse().find((a) => a.key === "responder");
+  if (at && !agents.includes(String(at.values[0]))) {
+    out.push(error(`responder "${String(at.values[0])}" is not connected to channel "${node.id}" (connect it with "--")`, at.loc));
+  }
+}
+
+const SIDES = { top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } } as const;
+type SideName = keyof typeof SIDES;
+
+/** Sides of a channel node's circle that arcs attach to. */
+function usedSides(ctx: RenderContext, id: string, box: Box): Set<SideName> {
+  const used = new Set<SideName>();
+  const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  for (const r of ctx.routes) {
+    const ends = [r.edge.from.id === id ? r.points[0] : null, r.edge.to.id === id ? r.points[r.points.length - 1] : null];
+    for (const p of ends) {
+      if (!p) continue;
+      const [dx, dy] = [p.x - c.x, p.y - c.y];
+      used.add(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "bottom" : "top");
+    }
+  }
+  return used;
+}
+
+/**
+ * Shared channel node: the channel circle, its label beside it (`label:` side, else the first
+ * of right, bottom, left, top that no arc attaches to) and, with `responder`, the R marker on
+ * another free side, its arrow pointing along the arc towards the responder.
+ */
+function sharedChannel(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLine[], s: Style): string {
+  const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const parts = [
+    // A channel is a location (passive node), so it gets the heavy node outline, like a channel on an edge.
+    `<circle${attrs({ cx: c.x, cy: c.y, r: box.w / 2, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`,
+  ];
+  const used = usedSides(ctx, node.id, box);
+  const order: SideName[] = ["right", "bottom", "left", "top"];
+  const explicit = s.labelSide !== null && s.labelSide !== "center";
+  const labelSide: SideName = explicit ? relationLabelSide(s) : (order.find((x) => !used.has(x)) ?? "right");
+  if (node.label) {
+    const bw = Math.max(0, ...lines.map((l) => lineWidth(l, s, ctx.measure)));
+    const bh = lines.length * s.fontSize * DEFAULTS.lineHeight;
+    const at = relationLabelAt(box, labelSide, bw, bh);
+    const anchor = labelSide === "left" ? "end" : labelSide === "right" ? "start" : "middle";
+    const tx = anchor === "end" ? at.x + bw : anchor === "start" ? at.x : at.x + bw / 2;
+    parts.push(textBlock(lines, tx, at.y + bh / 2, s, anchor));
+    ctx.extend({ x: at.x, y: at.y, w: bw, h: bh });
+  }
+  const arc = s.responder
+    ? ctx.routes.find(
+        (r) => r.edge.op === "--" && ((r.edge.from.id === node.id && r.edge.to.id === s.responder) || (r.edge.to.id === node.id && r.edge.from.id === s.responder)),
+      )
+    : undefined;
+  if (arc && arc.points.length >= 2) {
+    // Direction the arc leaves the channel in, towards the responder.
+    const pts = arc.edge.from.id === node.id ? arc.points : [...arc.points].reverse();
+    const [p0, p1] = [pts[0]!, pts[1]!];
+    const len = Math.hypot(p1.x - p0.x, p1.y - p0.y) || 1;
+    const dir = { x: (p1.x - p0.x) / len, y: (p1.y - p0.y) / len };
+    // Beside the circle, across the arc where possible, on a side neither an arc nor the label uses.
+    const across = (x: SideName) => Math.abs(SIDES[x].x * dir.x + SIDES[x].y * dir.y) < 0.01;
+    const free = (x: SideName) => !used.has(x) && !(node.label && x === labelSide);
+    const pick = s.rMarker ?? order.find((x) => across(x) && free(x));
+    if (pick) parts.push(requestMarker(ctx, c, dir, SIDES[pick], s, box.w / 2));
+    else {
+      // Every side across the arc is taken: beside the arc itself, just past the circle.
+      const ahead = { x: c.x + dir.x * (box.w / 2 + 12), y: c.y + dir.y * (box.w / 2 + 12) };
+      parts.push(requestMarker(ctx, ahead, dir, canonicalNormal(dir), s, 0));
+    }
+  }
+  return `<g${attrs({ "data-id": node.id, class: "am-channel" })}>${parts.join("")}</g>`;
+}
+
+/** Arc between an agent and a shared channel: a plain line (the channel node draws the R marker). */
+function channelArc(ctx: RenderContext, route: RoutedEdge, s: Style): string {
+  const { edge, points } = route;
+  const parts = [`<path${attrs({ d: pathD(points, s.cornerRadius ?? 0), fill: "none", stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`];
+  if (edge.label) parts.push(edgeLabel(ctx, edge.label, route.anchor.p, edgeLabelSide(canonicalNormal(route.anchor.dir), s), 6, s));
+  return `<g${attrs({ class: "am-edge", "data-from": edge.from.id, "data-to": edge.to.id })}>${parts.join("")}</g>`;
+}
 
 /**
  * Label text plus optional human figure (left/right/top/bottom of the text), placed in
@@ -299,14 +424,14 @@ export function shorten(points: Point[], at: "start" | "end"): Point[] {
  * FMC request/response abbreviation: a small "R" next to a small arrowhead pointing
  * in request direction, placed beside the channel circle (always laid out horizontally).
  */
-function requestMarker(ctx: RenderContext, p: Point, dir: Point, normal: Point, s: Style): string {
+function requestMarker(ctx: RenderContext, p: Point, dir: Point, normal: Point, s: Style, radius = CHANNEL_R): string {
   const fontSize = Math.round(s.fontSize);
   // "R" and the arrow line up along the line, the arrow ahead in request direction:
   // `R▶` beside a horizontal line, `▲` over `R` beside a vertical one.
   const vertical = Math.abs(dir.y) > 0.5;
   // Distance from the circle to the marker's middle: half the marker's extent across the line.
   const across = vertical ? 4 : fontSize * 0.5;
-  const off = CHANNEL_R + 4 + across;
+  const off = radius + 4 + across;
   const c = { x: p.x + normal.x * off, y: p.y + normal.y * off };
   const step = vertical ? fontSize * 0.45 : 5;
   const r = { x: c.x - dir.x * step, y: c.y - dir.y * step };

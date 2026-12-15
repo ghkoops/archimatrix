@@ -55,7 +55,7 @@ Node
 
 // Only `agent` and `storage` are reserved; the other kinds can still be used as ids.
 NodeKind
-  = @$("agent" / "storage" / "state" / "entity" / "relation" / "transition" / "place" / "nop" / "lane") !IdChar
+  = @$("agent" / "storage" / "channel" / "state" / "entity" / "relation" / "transition" / "place" / "nop" / "lane") !IdChar
 
 // `human` optionally takes the figure's position relative to the label: human left
 Flag "flag (human, stacked, variant, reified, structure, marked, stack, return)"

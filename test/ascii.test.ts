@@ -32,4 +32,10 @@ describe("ASCII art", () => {
     expect(text).toContain("| id | name |");
     expect(text).toContain("| 1  |   ab |");
   });
+
+  it("draws a shared channel as (O)", () => {
+    const { text, diagnostics } = renderAscii(`diagram fmc-block\nlayout {\n  a ch b\n}\nagent a\nagent b\nchannel ch\na -- ch\nch -- b\n`);
+    expect(diagnostics).toEqual([]);
+    expect(text).toContain("(O)");
+  });
 });

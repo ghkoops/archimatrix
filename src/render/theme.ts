@@ -28,10 +28,17 @@ export interface Style {
   tableY: "top" | "center" | "bottom" | null;
   /** `-R>` edges: side of the channel circle the R marker goes on; null = automatic. */
   rMarker: "top" | "bottom" | "left" | "right" | null;
+  /** Shared channels (`channel` nodes): the agent requests go to (draws the R marker); null = plain channel. */
+  responder: string | null;
   /** Edges: where the channel/label sits on the path (`channel-at: bend 2`); null = automatic. */
   channelAt: { at: "start" | "middle" | "end" | "bend"; n: number } | null;
   /** Edges: id of a node or named edge to line the channel/label up with. */
   align: string | null;
+  /**
+   * Edges: second node of `align: <a> <b>`; the channel/label lines up with the middle of the
+   * gap between the facing sides of `a` and `b`. null = align with `align` itself.
+   */
+  alignGap: string | null;
   /**
    * Nodes: node to align each box side with (`align: <node> <sides…>`, `align-top: <node>`, …);
    * `center` / `middle`: line up the horizontal / vertical center, keeping the box's size.
@@ -62,6 +69,7 @@ export interface Style {
 export type StyleTarget =
   | "agent"
   | "storage"
+  | "channel"
   | "state"
   | "entity"
   | "relation"
@@ -76,7 +84,7 @@ export interface Theme {
   background: string;
   /** Per node kind and for edges; missing `state` / `entity` / `relation` fall back to `storage`. */
   styles: Record<"agent" | "storage" | "edge", Style> &
-    Partial<Record<"state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane", Style>>;
+    Partial<Record<"channel" | "state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane", Style>>;
 }
 
 const base: Style = {
@@ -91,8 +99,10 @@ const base: Style = {
   labelSide: null,
   labelAlign: null,
   align: null,
+  alignGap: null,
   channelAt: null,
   rMarker: null,
+  responder: null,
   alignTo: {},
   alignNoSides: false,
   tableX: null,
@@ -126,17 +136,23 @@ export const defaultTheme: Theme = {
     place: { ...base, strokeWidth: 2.25, fontSize: 11 },
     nop: { ...base, strokeWidth: 1.5 },
     lane: { ...base, strokeWidth: 1.2 },
+    // Shared channels: heavy outline like a node, label as small as an edge's (it names a channel).
+    channel: { ...base, strokeWidth: 2, fontSize: 10 },
     // Edge labels are smaller than node labels.
     edge: { ...base, strokeWidth: 1, fontSize: 10, cornerRadius: 8 },
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "r-marker", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
 /** Apply attributes onto a style. Unknown keys produce warnings. */
-export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic[]): Style {
+/**
+ * Apply attributes to a style. `target` says what they belong to when known: on edges, a second
+ * `align` value is a node (`align: a b`), not a side, so it isn't checked as one.
+ */
+export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic[], target: "node" | "edge" | null = null): Style {
   const s = { ...style };
   for (const a of attrs) {
     const first = a.values[0];
@@ -189,13 +205,15 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
         break;
       }
       case "align":
-        // Edges: align: <id>. Nodes: align: <id> <top|bottom|left|right …>.
+        // Edges: align: <id>, or align: <node> <node> (the gap between them).
+        // Nodes: align: <id> <top|bottom|left|right …>.
         s.align = String(first);
+        s.alignGap = a.values.length === 2 ? String(a.values[1]) : null;
         s.alignTo = { ...s.alignTo };
         s.alignNoSides = a.values.length < 2;
         for (const side of a.values.slice(1).map(String)) {
           if (ALIGN_SIDES.has(side)) s.alignTo[side as AlignSide] = String(first);
-          else diagnostics?.push(warning(`Invalid side "${side}" in align (expected: top|bottom|left|right|center|middle)`, a.loc));
+          else if (target !== "edge") diagnostics?.push(warning(`Invalid side "${side}" in align (expected: top|bottom|left|right|center|middle)`, a.loc));
         }
         break;
       case "r-marker": {
@@ -207,6 +225,9 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
         s.rMarker = side as Style["rMarker"];
         break;
       }
+      case "responder":
+        s.responder = String(first);
+        break;
       case "channel-at": {
         // channel-at: start | middle | end | bend [n]
         const [at, n] = a.values;

@@ -11,6 +11,8 @@ export interface RenderContext {
   theme: Theme;
   measure: MeasureText;
   edgeStyle: (route: RoutedEdge) => Style;
+  /** All routed edges (nodes are drawn before edges, but may need to know where edges attach). */
+  routes: RoutedEdge[];
   /** Report drawn content outside the layout boxes (e.g. edge labels); the canvas grows to fit it. */
   extend: (box: Box) => void;
 }
