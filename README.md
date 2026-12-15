@@ -1,4 +1,9 @@
-<h1 align="center">archimatrix</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-white.svg" />
+    <img src="docs/logo.svg" alt="archimatrix" width="360" />
+  </picture>
+</h1>
 
 <p align="center">
   Text to SVG, like mermaid, but the layout is yours: you draw the arrangement as a matrix of ids, and the renderer keeps it.

@@ -10,6 +10,7 @@ src/syntax/generated/
 # Generated diagram artifacts (keep checked-in examples)
 *.svg
 !examples/*.svg
+!docs/logo*.svg
 
 # Tests & coverage
 coverage/
