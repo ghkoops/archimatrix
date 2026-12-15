@@ -618,6 +618,40 @@ kbd {
   color: var(--secondary);
 }
 
+/* Color values (fill, stroke, color) are underlined in their color. */
+#highlight .swatch {
+  border-bottom: 3px solid var(--c);
+  box-shadow: 0 1px 0 rgb(0 0 0 / 0.25);
+}
+
+#color-btn {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid var(--surface-lowest);
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: 0 0 0 1px var(--outline), 0 1px 3px rgb(0 0 0 / 0.3);
+  cursor: pointer;
+}
+
+#color-btn:hover {
+  transform: scale(1.15);
+}
+
+/* The native picker opens at this (invisible) input, placed at the button. */
+#color-input {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* ------------------------------------------------------------------ problems */
 
 #problems {

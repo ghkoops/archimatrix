@@ -238,15 +238,25 @@ const KEYWORDS = new Set([
 ]);
 const TYPES = new Set(["human", "stacked", "reified", "marked", "cell", "gap", "padding", "columns", "rows"]);
 // Comments, strings, edge operators, words (optionally an attribute name: `align:`), anything else.
-const TOKEN = /(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(<->|<R-|<r-|-R>|-r>|-o-|->|<-|--)|([A-Za-z_][\w.]*(?:-[\w.]+)*)(\s*:)?|([^"/A-Za-z_<-]+|[\s\S])/g;
+// A color attribute and its value: `fill: #eef3ff`, `stroke: red` (not `stroke-width`).
+const COLOR_ATTR = String.raw`(?<![\w-])(fill|stroke|color)(\s*:\s*)(#[0-9a-fA-F]{3,8}(?!\w)|[A-Za-z]+(?![\w-]))`;
+const TOKEN = new RegExp(
+  COLOR_ATTR + String.raw`|(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(<->|<R-|<r-|-R>|-r>|-o-|->|<-|--)|([A-Za-z_][\w.]*(?:-[\w.]+)*)(\s*:)?|([^"/A-Za-z_<-]+|[\s\S])`,
+  "g",
+);
+const isColor = (value: string) => CSS.supports("color", value);
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function highlightHtml(text: string): string {
   let html = "";
   for (const m of text.matchAll(TOKEN)) {
-    const [all, comment, str, op, word, colon] = m;
-    if (comment !== undefined) html += `<span class="cm">${escapeHtml(comment)}</span>`;
+    const [all, colorKey, colorSep, colorValue, comment, str, op, word, colon] = m;
+    if (colorKey !== undefined) {
+      const value = escapeHtml(colorValue!);
+      html += `<span class="at">${colorKey}</span>${escapeHtml(colorSep!)}`;
+      html += isColor(colorValue!) ? `<span class="swatch" style="--c:${value}">${value}</span>` : value;
+    } else if (comment !== undefined) html += `<span class="cm">${escapeHtml(comment)}</span>`;
     else if (str !== undefined) html += `<span class="str">${escapeHtml(str)}</span>`;
     else if (op !== undefined) html += `<span class="op">${escapeHtml(op)}</span>`;
     else if (word !== undefined) {
@@ -273,7 +283,131 @@ function syncScroll() {
   highlight.scrollTop = source.scrollTop;
   highlight.scrollLeft = source.scrollLeft;
   gutter.scrollTop = source.scrollTop;
+  updateColorButton();
 }
+
+// ------------------------------------------------------------------ editor: color picker
+
+const colorBtn = $<HTMLButtonElement>("color-btn");
+const colorInput = $<HTMLInputElement>("color-input");
+
+/** The color value (fill/stroke/color) the cursor is in or at the end of. */
+function colorAtCursor(): { start: number; end: number; value: string } | null {
+  if (source.selectionStart !== source.selectionEnd) return null;
+  const pos = source.selectionStart;
+  const lineStart = source.value.lastIndexOf("\n", pos - 1) + 1;
+  const lineEnd = source.value.indexOf("\n", pos);
+  const line = source.value.slice(lineStart, lineEnd < 0 ? undefined : lineEnd);
+  for (const m of line.matchAll(new RegExp(COLOR_ATTR, "g"))) {
+    const start = lineStart + m.index! + m[1]!.length + m[2]!.length;
+    const end = start + m[3]!.length;
+    if (pos >= start && pos <= end && toHex(m[3]!)) return { start, end, value: m[3]! };
+  }
+  return null;
+}
+
+/** `#rrggbb` for an opaque CSS color (what the native picker takes), else null. */
+function toHex(value: string): string | null {
+  if (!isColor(value)) return null;
+  const g = document.createElement("canvas").getContext("2d")!;
+  g.fillStyle = "#000";
+  g.fillStyle = value;
+  // Canvas normalizes opaque colors to #rrggbb, others to rgba(…).
+  if (/^#[0-9a-f]{6}$/.test(g.fillStyle)) return g.fillStyle;
+  // #rrggbbaa / #rgba: the picker edits the color part, the alpha is kept.
+  const hex = /^#([0-9a-f]{6})[0-9a-f]{2}$|^#([0-9a-f]{3})[0-9a-f]$/i.exec(value);
+  if (hex) return hex[1] ? `#${hex[1].toLowerCase()}` : `#${[...hex[2]!.toLowerCase()].map((c) => c + c).join("")}`;
+  return null;
+}
+
+/** Pixel position of text offset `pos` in the editor (monospace font). */
+function caretPoint(pos: number): { x: number; y: number } {
+  const before = source.value.slice(0, pos);
+  const line = before.split("\n").length - 1;
+  const col = pos - (before.lastIndexOf("\n") + 1);
+  const cs = getComputedStyle(source);
+  const g = document.createElement("canvas").getContext("2d")!;
+  g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const charWidth = g.measureText("0".repeat(20)).width / 20;
+  return {
+    x: parseFloat(cs.paddingLeft) + col * charWidth - source.scrollLeft,
+    y: parseFloat(cs.paddingTop) + line * LINE_HEIGHT - source.scrollTop,
+  };
+}
+
+/** A color value being picked: previewed in the text, committed as one undo step. */
+let picking: { start: number; end: number; original: string } | null = null;
+
+function updateColorButton() {
+  const c = picking ? null : document.activeElement === source ? colorAtCursor() : null;
+  if (!c) {
+    if (!picking) colorBtn.hidden = true;
+    return;
+  }
+  const { x, y } = caretPoint(c.end);
+  const left = x + 6;
+  const top = y + (LINE_HEIGHT - 16) / 2;
+  colorBtn.style.left = colorInput.style.left = `${left}px`;
+  colorBtn.style.top = colorInput.style.top = `${top}px`;
+  colorBtn.style.setProperty("--c", c.value);
+  colorBtn.dataset.start = String(c.start);
+  colorBtn.hidden = false;
+}
+
+// Keep the editor focused when the button is pressed (the cursor stays in the value).
+colorBtn.addEventListener("mousedown", (e) => e.preventDefault());
+colorBtn.addEventListener("click", () => {
+  const c = colorAtCursor();
+  if (!c) return;
+  const hex = toHex(c.value)!;
+  picking = { start: c.start, end: c.end, original: c.value };
+  colorInput.value = hex;
+  try {
+    colorInput.showPicker();
+  } catch {
+    colorInput.click();
+  }
+});
+
+/** Text for a picked color, in the style of the original (alpha and case kept). */
+function pickedValue(hex: string, original: string): string {
+  const alpha = /^#[0-9a-fA-F]{8}$/.test(original) ? original.slice(7) : /^#[0-9a-fA-F]{4}$/.test(original) ? original[4]!.repeat(2) : "";
+  const upper = /^#[0-9A-F]+$/.test(original) && /[A-F]/.test(original);
+  const text = hex + alpha;
+  return upper ? text.toUpperCase() : text;
+}
+
+// Live preview while the picker is open (not an undo step of its own).
+colorInput.addEventListener("input", () => {
+  if (!picking) return;
+  const text = pickedValue(colorInput.value, picking.original);
+  source.setRangeText(text, picking.start, picking.end);
+  picking.end = picking.start + text.length;
+  source.dispatchEvent(new Event("input"));
+});
+
+/** Finish picking: one editing step from the original value to the picked one (Ctrl/Cmd+Z undoes it). */
+function commitPick() {
+  if (!picking) return;
+  const { start, end, original } = picking;
+  const text = source.value.slice(start, end);
+  picking = null;
+  const scroll = source.scrollTop;
+  source.setRangeText(original, start, end);
+  source.focus();
+  source.setSelectionRange(start, start + original.length);
+  if (text !== original && !document.execCommand("insertText", false, text)) {
+    source.setRangeText(text, start, start + original.length, "end");
+    source.dispatchEvent(new Event("input"));
+  }
+  source.setSelectionRange(start + text.length, start + text.length);
+  source.scrollTop = scroll;
+  syncScroll();
+}
+colorInput.addEventListener("change", commitPick);
+// Closed without a final "change" (e.g. dismissed): keep what was previewed.
+source.addEventListener("focus", commitPick);
+source.addEventListener("blur", () => setTimeout(() => !picking && (colorBtn.hidden = true)));
 
 let cursorLine = 1;
 let gutterKey = "";
@@ -298,6 +432,7 @@ function updateCursor() {
   const line = before.split("\n").length;
   const col = source.selectionStart - before.lastIndexOf("\n");
   $("cursor-pos").textContent = `Ln ${line}, Col ${col}`;
+  updateColorButton();
   if (line !== cursorLine) {
     cursorLine = line;
     updateGutter();
