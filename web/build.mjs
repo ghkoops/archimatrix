@@ -9,32 +9,38 @@ const web = dirname(fileURLToPath(import.meta.url));
 const root = join(web, "..");
 const out = join(web, "dist");
 
-rmSync(out, { recursive: true, force: true });
-mkdirSync(out, { recursive: true });
+export async function buildWeb() {
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
 
-// The page (app.js) and the render worker (worker.js), each with the library bundled in.
-await build({
-  entryPoints: { app: join(web, "src/main.ts"), worker: join(web, "src/worker.ts") },
-  bundle: true,
-  minify: true,
-  sourcemap: true,
-  format: "iife",
-  target: "es2022",
-  platform: "browser",
-  outdir: out,
-  // Shown in the top bar.
-  define: { __VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version) },
-});
+  // The page (app.js) and the render worker (worker.js), each with the library bundled in.
+  await build({
+    entryPoints: { app: join(web, "src/main.ts"), worker: join(web, "src/worker.ts") },
+    bundle: true,
+    minify: true,
+    sourcemap: true,
+    format: "iife",
+    target: "es2022",
+    platform: "browser",
+    outdir: out,
+    // Shown in the top bar.
+    define: { __VERSION__: JSON.stringify(JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version) },
+  });
 
-for (const f of ["index.html", "style.css", "favicon.ico"]) copyFileSync(join(web, f), join(out, f));
+  for (const f of ["index.html", "style.css", "favicon.ico"]) copyFileSync(join(web, f), join(out, f));
 
-// Examples: every examples/*.am, simplest first.
-const order = ["notation", "webshop", "states", "er", "petri", "tables", "templates", "titleblock", "all-elements"];
-const examples = readdirSync(join(root, "examples"))
-  .filter((f) => f.endsWith(".am"))
-  .map((f) => ({ name: basename(f, ".am"), source: readFileSync(join(root, "examples", f), "utf8") }))
-  .sort((a, b) => (order.indexOf(a.name) + 1 || 99) - (order.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
-writeFileSync(join(out, "examples.json"), JSON.stringify(examples));
-copyFileSync(join(root, "docs/spec.md"), join(out, "spec.md"));
+  // Examples: every examples/*.am, simplest first.
+  const order = ["notation", "webshop", "states", "er", "petri", "tables", "templates", "titleblock", "all-elements"];
+  const examples = readdirSync(join(root, "examples"))
+    .filter((f) => f.endsWith(".am"))
+    .map((f) => ({ name: basename(f, ".am"), source: readFileSync(join(root, "examples", f), "utf8") }))
+    .sort((a, b) => (order.indexOf(a.name) + 1 || 99) - (order.indexOf(b.name) + 1 || 99) || a.name.localeCompare(b.name));
+  writeFileSync(join(out, "examples.json"), JSON.stringify(examples));
+  copyFileSync(join(root, "docs/spec.md"), join(out, "spec.md"));
 
-console.log(`web/dist: app.js, worker.js, ${examples.length} examples, spec`);
+  console.log(`web/dist: app.js, worker.js, ${examples.length} examples, spec`);
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await buildWeb();
+}

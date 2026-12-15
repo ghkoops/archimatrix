@@ -63,6 +63,7 @@
     "typecheck": "npm run gen && tsc --noEmit",
     "web:build": "npm run gen && node web/build.mjs",
     "web:serve": "node web/server.mjs",
+    "web:dev": "npm run gen && node web/dev.mjs",
     "web": "npm run web:build && npm run web:serve",
     "docker:build": "DOCKER_BUILDKIT=0 docker build -t archimatrix-editor .",
     "docker:run": "docker run --rm -p 8181:8181 archimatrix-editor",

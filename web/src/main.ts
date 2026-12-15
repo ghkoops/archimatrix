@@ -25,6 +25,7 @@ declare const __VERSION__: string; // set by web/build.mjs from package.json
 $("version").textContent = `v${__VERSION__}`;
 
 const STORAGE_KEY = "archimatrix.source";
+const EXAMPLE_KEY = "archimatrix.example";
 const LINE_HEIGHT = 22; // #source line-height in px
 let activeTab: "preview" | "ascii" = "preview";
 let pngScale = 2;
@@ -441,6 +442,7 @@ function updateCursor() {
 
 let timer: number | undefined;
 source.addEventListener("input", () => {
+  localStorage.removeItem(EXAMPLE_KEY);
   scheduleHighlight();
   updateCursor();
   updateGutter();
@@ -470,13 +472,14 @@ document.addEventListener("keydown", (e) => {
 });
 
 /** Load `text` into the editor; with `undoable`, Ctrl/Cmd+Z brings the previous text back. */
-function setSource(text: string, undoable = false) {
+function setSource(text: string, undoable = false, exampleName: string | null = null) {
   views.preview.auto = views.ascii.auto = true;
   if (undoable && source.value) {
     source.focus();
     source.select();
     if (!document.execCommand("insertText", false, text)) source.value = text;
   } else source.value = text;
+  clearTimeout(timer);
   source.scrollTop = 0;
   source.setSelectionRange(0, 0);
   scheduleHighlight();
@@ -484,6 +487,8 @@ function setSource(text: string, undoable = false) {
   updateGutter();
   views.preview.auto = views.ascii.auto = true;
   update();
+  if (exampleName) localStorage.setItem(EXAMPLE_KEY, exampleName);
+  else localStorage.removeItem(EXAMPLE_KEY);
 }
 
 function formatSource() {
@@ -930,7 +935,7 @@ async function loadExamples() {
     item.addEventListener("click", async () => {
       closeMenus();
       if (source.value === ex.source || !(await confirmReplace(`"${title}"`))) return;
-      setSource(ex.source, true);
+      setSource(ex.source, true, ex.name);
       showTab("preview");
     });
     li.append(item);
@@ -979,9 +984,18 @@ async function loadSpec() {
 
 async function start() {
   const list = await loadExamples();
+  const savedExample = localStorage.getItem(EXAMPLE_KEY);
+  const matched = savedExample ? list.find((e) => e.name === savedExample) : undefined;
   const saved = localStorage.getItem(STORAGE_KEY);
-  // First visit: start from an example instead of an empty editor.
-  setSource(saved?.trim() ? saved : (list.find((e) => e.name === "webshop")?.source ?? list[0]?.source ?? "diagram fmc-block\n"));
+  // If an unedited example is open, load its latest version; otherwise restore local edits or default example.
+  if (matched) {
+    setSource(matched.source, false, matched.name);
+  } else if (saved?.trim()) {
+    setSource(saved);
+  } else {
+    const initial = list.find((e) => e.name === "webshop") ?? list[0];
+    setSource(initial?.source ?? "diagram fmc-block\n", false, initial?.name ?? null);
+  }
   await loadSpec();
   const hash = location.hash.slice(1);
   if (hash === "ascii") showTab("ascii");
