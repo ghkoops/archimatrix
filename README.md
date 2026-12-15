@@ -265,7 +265,7 @@ The grammar lives in `src/syntax/am.peggy`. `npm run gen` generates the parser f
 
 Bump version and release
 ```sh
-npm version patch
+npm version <newversion> | major | minor | patch
 git push --follow-tags
 ```
 The pushed tag publishes the npm package and the GitHub release (`.github/workflows/publish-npm.yml`) and the Docker image `ghcr.io/ghkoops/archimatrix` (`.github/workflows/docker.yml`).
