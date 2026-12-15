@@ -258,6 +258,63 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-download]"
   });
 }
 
+// ------------------------------------------------------------------ clipboard
+
+/** Show the outcome on the button for a moment. */
+function flash(btn: HTMLButtonElement, text: string) {
+  const label = btn.dataset.label ?? btn.textContent ?? "";
+  btn.dataset.label = label;
+  btn.textContent = text;
+  setTimeout(() => (btn.textContent = label), 1200);
+}
+
+for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
+  btn.addEventListener("click", async () => {
+    const kind = btn.dataset.copy!;
+    // The clipboard API only exists in secure contexts (https, localhost).
+    if (!navigator.clipboard) {
+      alert("Copying needs a secure page (https or localhost); use Download instead.");
+      return;
+    }
+    try {
+      if (kind === "am") {
+        await navigator.clipboard.writeText(source.value);
+      } else if (kind === "txt") {
+        const text = latest && latest.text === source.value && latest.ascii !== null ? latest.ascii : renderAscii(source.value).text;
+        if (text === null) {
+          alert("The diagram has errors; fix them before copying.");
+          return;
+        }
+        await navigator.clipboard.writeText(text);
+      } else {
+        const svg = currentSvg();
+        if (!svg) {
+          alert("The diagram has errors; fix them before copying.");
+          return;
+        }
+        if (kind === "svg") {
+          // As an image where the browser supports it, always also as markup (text).
+          const items: Record<string, Blob> = { "text/plain": new Blob([svg], { type: "text/plain" }) };
+          if (typeof ClipboardItem !== "undefined" && ClipboardItem.supports?.("image/svg+xml")) {
+            items["image/svg+xml"] = new Blob([svg], { type: "image/svg+xml" });
+          }
+          if (typeof ClipboardItem !== "undefined") await navigator.clipboard.write([new ClipboardItem(items)]);
+          else await navigator.clipboard.writeText(svg);
+        } else {
+          // Hand over the PNG as a promise: Safari requires the item within the click.
+          const png = svgToPng(svg, Math.max(0.25, Number(scale.value) || 1));
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        }
+      }
+      flash(btn, "Copied ✓");
+    } catch (e) {
+      flash(btn, "Failed");
+      diagnosticsEl.className = "error";
+      diagnosticsEl.textContent = `Copy failed: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  });
+}
+
 // ------------------------------------------------------------------ examples and spec
 
 interface Example {
