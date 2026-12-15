@@ -3,58 +3,215 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>archimatrix editor</title>
+    <title>Archimatrix — Live Diagram Editor</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600;700&family=SUSE:wght@600;700&display=swap"
+    />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
-    <header>
-      <h1>archimatrix</h1>
-      <label class="field">
-        Example
-        <select id="examples"></select>
-      </label>
-      <button id="format" title="Pretty-print the source (Ctrl/Cmd+Shift+F)">Format</button>
-      <span class="spacer"></span>
-      <span class="downloads">
-        Download
-        <button data-download="am">.am</button>
-        <button data-download="svg">SVG</button>
-        <button data-download="png">PNG</button>
-        <label class="field small" title="PNG scale factor">
-          ×
-          <input id="scale" type="number" min="0.25" max="8" step="0.25" value="2" />
-        </label>
-        <button data-download="txt">ASCII</button>
-      </span>
-      <span class="downloads">
-        Copy
-        <button data-copy="am" title="Copy the source to the clipboard">.am</button>
-        <button data-copy="svg" title="Copy the SVG to the clipboard (as image where supported, and as markup)">SVG</button>
-        <button data-copy="png" title="Copy the PNG (at the scale set above) to the clipboard">PNG</button>
-        <button data-copy="txt" title="Copy the ASCII art to the clipboard">ASCII</button>
-      </span>
-    </header>
+    <!-- Icons (24px grid), used as <svg class="icon"><use href="#i-…"/></svg>. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-layers" viewBox="0 0 24 24"><path fill="currentColor" d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.63-1.27-7.38 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path fill="currentColor" d="M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z"/></symbol>
+      <symbol id="i-format" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h18v2H3zm4 4h14v2H7zm0 4h10v2H7zm-4 4h18v2H3zm4 4h10v2H7z"/></symbol>
+      <symbol id="i-book" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 5.5C5.5 4 9 4 12 6c3-2 6.5-2 9-.5V19c-2.5-1.5-6-1.5-9 .5-3-2-6.5-2-9-.5zM12 6v13.5"/></symbol>
+      <symbol id="i-share" viewBox="0 0 24 24"><path fill="currentColor" d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4zm4 5v11c0 1.1-.9 2-2 2H6c-1.11 0-2-.9-2-2V10c0-1.11.89-2 2-2h3v2H6v11h12V10h-3V8h3c1.1 0 2 .89 2 2z"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path fill="currentColor" d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></symbol>
+      <symbol id="i-code" viewBox="0 0 24 24"><path fill="currentColor" d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></symbol>
+      <symbol id="i-vector" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 18L10 7l5 8 3-9"/><rect x="3.5" y="15.5" width="5" height="5"/><rect x="15.5" y="3.5" width="5" height="5"/></g></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M12 15h5"/></g></symbol>
+      <symbol id="i-image" viewBox="0 0 24 24"><path fill="currentColor" d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></symbol>
+      <symbol id="i-error" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></symbol>
+      <symbol id="i-warning" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+      <symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V5a1 1 0 011-1h4M15 4h4a1 1 0 011 1v4M20 15v4a1 1 0 01-1 1h-4M9 20H5a1 1 0 01-1-1v-4"/><circle cx="12" cy="12" r="3"/></g></symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13H5v-2h14v2z"/></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+      <symbol id="i-pan" viewBox="0 0 24 24"><path fill="currentColor" d="M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z"/></symbol>
+      <symbol id="i-expand-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></g></symbol>
+      <symbol id="i-collapse-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10h-6V4M4 14h6v6M14 10l6.5-6.5M10 14l-6.5 6.5"/></g></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+    </svg>
 
-    <main>
-      <section class="editor">
-        <div class="code">
-          <pre id="gutter" aria-hidden="true"></pre>
-          <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+    <div id="app">
+      <!-- Top command bar -->
+      <header id="app-header">
+        <div class="bar-group">
+          <a class="brand" href="./" aria-label="Archimatrix home"><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 301.54 63.25" aria-hidden="true"><title>archimatrix</title><rect x="16.50" y="0.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="33.00" y="0.00" width="13.75" height="13.75" rx="2.06" fill="#E0A100"/><rect x="49.50" y="0.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="0.00" y="16.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="16.50" y="16.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="49.50" y="16.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="66.00" y="16.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="0.00" y="33.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="16.50" y="33.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="49.50" y="33.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="66.00" y="33.00" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="0.00" y="49.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="16.50" y="49.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="49.50" y="49.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><rect x="66.00" y="49.50" width="13.75" height="13.75" rx="2.06" fill="#1e2327"/><path fill="#1e2327" d="M98.296 40.725 103.496 22.525000000000002H108.436L113.61 40.725H110.724L109.52799999999999 36.435H102.404L101.208 40.725ZM103.106 33.835H108.826L106.174 24.267000000000003H105.758ZM119.72 40.725V22.525000000000002H127.364Q129.054 22.525000000000002 130.341 23.110000000000003Q131.62800000000001 23.695000000000004 132.34300000000002 24.787000000000003Q133.058 25.879 133.058 27.387V27.673000000000002Q133.058 29.389000000000003 132.239 30.416000000000004Q131.42000000000002 31.443 130.25 31.859V32.275000000000006Q131.238 32.327 131.836 32.938Q132.434 33.549 132.434 34.693V40.725H129.6V35.083Q129.6 34.381 129.236 33.965Q128.872 33.549 128.066 33.549H122.528V40.725ZM122.528 31.001H127.052Q128.56 31.001 129.392 30.234Q130.224 29.467000000000002 130.224 28.141000000000002V27.933Q130.224 26.607000000000003 129.405 25.840000000000003Q128.586 25.073 127.052 25.073H122.528ZM146.552 41.089Q143.22400000000002 41.089 141.274 39.204Q139.324 37.319 139.324 33.757000000000005V29.493000000000002Q139.324 25.931000000000004 141.274 24.046000000000003Q143.22400000000002 22.161 146.552 22.161Q149.828 22.161 151.609 23.981Q153.39000000000001 25.801000000000002 153.39000000000001 28.947000000000003V29.103H150.608V28.869Q150.608 27.023000000000003 149.607 25.853Q148.606 24.683000000000003 146.552 24.683000000000003Q144.472 24.683000000000003 143.30200000000002 25.944000000000003Q142.132 27.205000000000002 142.132 29.441000000000003V33.809000000000005Q142.132 36.019000000000005 143.30200000000002 37.293000000000006Q144.472 38.567 146.552 38.567Q148.606 38.567 149.607 37.384Q150.608 36.201 150.608 34.381V33.939H153.39000000000001V34.303000000000004Q153.39000000000001 37.449 151.609 39.269Q149.828 41.089 146.552 41.089ZM160.15 40.725V22.525000000000002H162.958V30.325000000000003H170.602V22.525000000000002H173.41V40.725H170.602V32.873000000000005H162.958V40.725ZM180.846 40.725V22.525000000000002H183.654V40.725ZM191.09 40.725V22.525000000000002H196.368L200.346 38.853H200.762L204.74 22.525000000000002H210.018V40.725H207.288V24.501H206.872L202.92000000000002 40.725H198.18800000000002L194.23600000000002 24.501H193.82V40.725ZM216.102 40.725 221.30200000000002 22.525000000000002H226.24200000000002L231.416 40.725H228.53L227.334 36.435H220.21L219.014 40.725ZM220.912 33.835H226.632L223.98000000000002 24.267000000000003H223.56400000000002ZM241.86800000000002 40.725V25.073H236.27800000000002V22.525000000000002H250.26600000000002V25.073H244.67600000000002V40.725ZM256.454 40.725V22.525000000000002H264.098Q265.788 22.525000000000002 267.07500000000005 23.110000000000003Q268.362 23.695000000000004 269.077 24.787000000000003Q269.79200000000003 25.879 269.79200000000003 27.387V27.673000000000002Q269.79200000000003 29.389000000000003 268.973 30.416000000000004Q268.154 31.443 266.98400000000004 31.859V32.275000000000006Q267.97200000000004 32.327 268.57000000000005 32.938Q269.168 33.549 269.168 34.693V40.725H266.334V35.083Q266.334 34.381 265.97 33.965Q265.606 33.549 264.8 33.549H259.262V40.725ZM259.262 31.001H263.786Q265.294 31.001 266.126 30.234Q266.958 29.467000000000002 266.958 28.141000000000002V27.933Q266.958 26.607000000000003 266.139 25.840000000000003Q265.32 25.073 263.786 25.073H259.262ZM276.526 40.725V22.525000000000002H279.334V40.725ZM285.57399999999996 40.725 291.16399999999993 31.547000000000004 285.65199999999993 22.525000000000002H288.876L292.984 29.545H293.4L297.53399999999993 22.525000000000002H300.758L295.246 31.547000000000004L300.83599999999996 40.725H297.58599999999996L293.4 33.549H292.984L288.79799999999994 40.725Z"/></svg></a>
+          <span id="version" class="mono-sm muted" title="archimatrix version"></span>
+          <span class="divider" aria-hidden="true"></span>
+
+          <div class="menu-wrap">
+            <button id="example-menu-btn" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="example-menu">
+              <svg class="icon muted"><use href="#i-layers" /></svg>
+              <span id="active-example-label">Examples</span>
+              <svg class="icon muted"><use href="#i-expand" /></svg>
+            </button>
+            <div role="menu" id="example-menu" class="menu" hidden>
+              <span class="menu-heading">Examples</span>
+              <ul id="example-list" role="group"></ul>
+            </div>
+          </div>
+
+          <button id="format" class="btn" type="button" title="Pretty-print the source">
+            <svg class="icon muted"><use href="#i-format" /></svg>
+            <span>Format</span>
+            <kbd id="format-kbd">⌘⇧F</kbd>
+          </button>
+          <button id="auto-format" class="btn" type="button" role="switch" aria-checked="true" title="Format automatically when you pause typing (only while the source is valid)">
+            <span class="switch" aria-hidden="true"></span>
+            <span>Auto-format</span>
+          </button>
         </div>
-        <pre id="diagnostics" class="ok">Ready.</pre>
-      </section>
 
-      <section class="output">
-        <nav class="tabs">
-          <button data-tab="preview" class="active">Preview</button>
-          <button data-tab="ascii">ASCII</button>
-          <button data-tab="spec">Spec</button>
-        </nav>
-        <div id="preview" class="pane active"></div>
-        <pre id="ascii" class="pane"></pre>
-        <article id="spec" class="pane"></article>
-      </section>
-    </main>
+        <div class="bar-group">
+          <button id="docs-btn" class="btn" type="button" aria-expanded="false" aria-controls="spec-drawer">
+            <svg class="icon muted"><use href="#i-book" /></svg>
+            <span>Docs</span>
+          </button>
+
+          <div class="menu-wrap">
+            <button id="export-menu-btn" class="btn primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu">
+              <svg class="icon"><use href="#i-share" /></svg>
+              <span>Export</span>
+              <svg class="icon"><use href="#i-expand" /></svg>
+            </button>
+            <div role="menu" id="export-menu" class="menu right wide" hidden>
+              <span class="menu-heading">Copy or download</span>
+              <div class="export-row">
+                <span class="export-name"><svg class="icon muted"><use href="#i-code" /></svg>Source (.am)</span>
+                <span class="export-actions">
+                  <button type="button" class="icon-btn" data-copy="am" aria-label="Copy .am source" title="Copy to clipboard"><svg class="icon"><use href="#i-copy" /></svg></button>
+                  <button type="button" class="icon-btn" data-download="am" aria-label="Download .am source" title="Download file"><svg class="icon"><use href="#i-download" /></svg></button>
+                </span>
+              </div>
+              <div class="export-row">
+                <span class="export-name"><svg class="icon muted"><use href="#i-vector" /></svg>Vector (.svg)</span>
+                <span class="export-actions">
+                  <button type="button" class="icon-btn" data-copy="svg" aria-label="Copy SVG" title="Copy to clipboard (as image where supported, and as markup)"><svg class="icon"><use href="#i-copy" /></svg></button>
+                  <button type="button" class="icon-btn" data-download="svg" aria-label="Download SVG" title="Download file"><svg class="icon"><use href="#i-download" /></svg></button>
+                </span>
+              </div>
+              <div class="export-row">
+                <span class="export-name">
+                  <svg class="icon amber"><use href="#i-image" /></svg>PNG
+                  <span class="segmented small" role="radiogroup" aria-label="PNG scale">
+                    <button type="button" role="radio" data-scale="1" aria-checked="false">1x</button>
+                    <button type="button" role="radio" data-scale="2" aria-checked="true">2x</button>
+                    <button type="button" role="radio" data-scale="4" aria-checked="false">4x</button>
+                  </span>
+                </span>
+                <span class="export-actions">
+                  <button type="button" class="icon-btn" data-copy="png" aria-label="Copy PNG" title="Copy to clipboard"><svg class="icon"><use href="#i-copy" /></svg></button>
+                  <button type="button" class="icon-btn" data-download="png" aria-label="Download PNG" title="Download file"><svg class="icon"><use href="#i-download" /></svg></button>
+                </span>
+              </div>
+              <div class="export-row">
+                <span class="export-name"><svg class="icon muted"><use href="#i-terminal" /></svg>ASCII art (.txt)</span>
+                <span class="export-actions">
+                  <button type="button" class="icon-btn" data-copy="txt" aria-label="Copy ASCII art" title="Copy to clipboard"><svg class="icon"><use href="#i-copy" /></svg></button>
+                  <button type="button" class="icon-btn" data-download="txt" aria-label="Download ASCII art" title="Download file"><svg class="icon"><use href="#i-download" /></svg></button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="workbench">
+        <!-- Left: source editor -->
+        <section id="editor-pane" aria-label="Source editor">
+          <div class="subheader">
+            <div class="bar-group tight">
+              <span class="dot" aria-hidden="true"></span>
+              <span id="editor-filename" class="mono-sm">diagram.am</span>
+              <span id="editor-lines" class="body-sm muted"></span>
+            </div>
+            <button type="button" class="icon-btn" data-copy="am" aria-label="Copy source code" title="Copy source code"><svg class="icon"><use href="#i-copy" /></svg></button>
+          </div>
+          <div class="code">
+            <div id="gutter" aria-hidden="true"></div>
+            <div class="code-body">
+              <pre id="highlight" aria-hidden="true"></pre>
+              <textarea id="source" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Diagram source (.am)"></textarea>
+            </div>
+          </div>
+          <div id="problems" hidden>
+            <div class="problems-head">
+              <span class="label-sm muted">Problems</span>
+              <button type="button" class="icon-btn small" id="problems-close" aria-label="Hide problems" title="Hide problems"><svg class="icon"><use href="#i-close" /></svg></button>
+            </div>
+            <div id="diagnostics"></div>
+          </div>
+        </section>
+
+        <!-- Right: diagram canvas and output views -->
+        <section id="preview-pane" aria-label="Diagram preview">
+          <div id="preview-subheader" class="subheader">
+            <div role="tablist" aria-label="Output views" class="segmented">
+              <button role="tab" id="tab-preview" data-tab="preview" aria-selected="true" aria-controls="panel-preview">Preview</button>
+              <button role="tab" id="tab-ascii" data-tab="ascii" aria-selected="false" aria-controls="panel-ascii" tabindex="-1">ASCII</button>
+            </div>
+            <span class="mono-sm muted hint">Drag to pan · Scroll to zoom</span>
+          </div>
+
+          <div role="tabpanel" id="panel-preview" class="canvas" aria-labelledby="tab-preview">
+            <div id="preview" class="artboard"></div>
+          </div>
+          <div role="tabpanel" id="panel-ascii" class="canvas" aria-labelledby="tab-ascii" hidden>
+            <pre id="ascii" class="artboard"></pre>
+          </div>
+
+          <nav id="canvas-nav" aria-label="Canvas navigation">
+            <span class="icon-btn active" title="Drag anywhere on the canvas to pan" aria-hidden="true"><svg class="icon"><use href="#i-pan" /></svg></span>
+            <button id="nav-fit" type="button" class="icon-btn" aria-label="Fit diagram to view" title="Fit and center"><svg class="icon"><use href="#i-fit" /></svg></button>
+            <span class="divider small" aria-hidden="true"></span>
+            <button id="zoom-out" type="button" class="icon-btn" aria-label="Zoom out" title="Zoom out"><svg class="icon"><use href="#i-minus" /></svg></button>
+            <button id="zoom-reset" type="button" class="icon-btn text" aria-label="Zoom to 100%" title="Actual size (100%)"><span id="zoom-level" class="mono-sm">100%</span></button>
+            <button id="zoom-in" type="button" class="icon-btn" aria-label="Zoom in" title="Zoom in"><svg class="icon"><use href="#i-plus" /></svg></button>
+            <span class="divider small" aria-hidden="true"></span>
+            <button id="borderless-btn" type="button" class="icon-btn text" aria-pressed="false" aria-label="Toggle borderless canvas" title="Borderless canvas (Esc to exit)">
+              <svg class="icon"><use id="borderless-icon" href="#i-expand-full" /></svg>
+              <span id="borderless-label" class="label-sm" hidden>Exit</span>
+            </button>
+          </nav>
+        </section>
+
+        <!-- DSL spec drawer -->
+        <aside id="spec-drawer" aria-label="Archimatrix DSL specification" hidden>
+          <div class="subheader">
+            <div class="bar-group tight">
+              <svg class="icon amber"><use href="#i-book" /></svg>
+              <h2>Archimatrix DSL Spec</h2>
+            </div>
+            <button id="spec-close" type="button" class="icon-btn" aria-label="Close documentation"><svg class="icon"><use href="#i-close" /></svg></button>
+          </div>
+          <article id="spec"></article>
+        </aside>
+      </main>
+
+      <!-- Status bar -->
+      <footer id="app-footer">
+        <div class="bar-group">
+          <button id="status-badge" type="button" class="badge ok" title="Show problems">
+            <svg class="icon"><use id="status-icon" href="#i-check" /></svg>
+            <span id="status-text">Ready</span>
+          </button>
+          <span id="cursor-pos" class="mono-sm muted">Ln 1, Col 1</span>
+        </div>
+        <span id="status-metrics" class="mono-sm muted"></span>
+      </footer>
+
+      <div id="toast" role="status" aria-live="polite" hidden>
+        <svg class="icon"><use id="toast-icon" href="#i-check" /></svg>
+        <span id="toast-text"></span>
+      </div>
+    </div>
 
     <script src="app.js"></script>
   </body>

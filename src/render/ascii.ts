@@ -45,11 +45,15 @@ class Grid {
     });
   }
   toString(): string {
-    const rows = [...this.cells.keys()];
-    if (!rows.length) return "";
-    const cols = [...this.cells.values()].flatMap((m) => [...m.keys()]);
-    const [r0, r1] = [Math.min(...rows), Math.max(...rows)];
-    const c0 = Math.min(...cols);
+    if (!this.cells.size) return "";
+    // Loops, not Math.min(...all cells): spreading a large diagram's cells overflows the
+    // stack (Web Workers have a small one).
+    let r0 = Infinity, r1 = -Infinity, c0 = Infinity;
+    for (const [r, row] of this.cells) {
+      r0 = Math.min(r0, r);
+      r1 = Math.max(r1, r);
+      for (const c of row.keys()) c0 = Math.min(c0, c);
+    }
     const out: string[] = [];
     for (let r = r0; r <= r1; r++) {
       const row = this.cells.get(r);
@@ -57,7 +61,8 @@ class Grid {
         out.push("");
         continue;
       }
-      const c1 = Math.max(...row.keys());
+      let c1 = -Infinity;
+      for (const c of row.keys()) c1 = Math.max(c1, c);
       let line = "";
       for (let c = c0; c <= c1; c++) line += row.get(c) ?? " ";
       out.push(line.trimEnd());
