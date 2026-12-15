@@ -256,6 +256,7 @@ npm test                # generates the parser, runs vitest
 npm run build           # dist/ (ESM + CJS + d.ts, CLI)
 npm link                # put `archimatrix` on your PATH (needed for autocomplete)
 npm run web             # runs the live editor (localhost:8181)
+npm run web:dev         # runs the live editor (localhost:8181) with hot reload
 npm run docker          # runs the live editor in docker (localhost:8181)
 npm run docker:build    # build the image
 npm run docker:run      # run the image

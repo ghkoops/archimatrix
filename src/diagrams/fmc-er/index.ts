@@ -103,7 +103,7 @@ export const fmcEr: DiagramType = {
 
     if (node.kind === "relation" && !node.flags.includes("reified")) {
       const sym = ctx.layout.symbols.get(node.id)!;
-      parts.push(square(box.x + box.w / 2, box.y + box.h / 2, s, ctx.theme.background, s.stroke, sym.op, sym.dir, RELATION.size, RELATION.size));
+      parts.push(square(box.x + box.w / 2, box.y + box.h / 2, s, ctx.theme.background, s.stroke, sym.op, sym.dir));
       if (node.label) {
         const bw = Math.max(0, ...lines.map((l) => lineWidth(l, s, ctx.measure)));
         const bh = lines.length * s.fontSize * DEFAULTS.lineHeight;
@@ -152,7 +152,7 @@ export const fmcEr: DiagramType = {
       // The triangle once per partition (with its first arc), the criterion beside it.
       const p = ctx.layout.partitions.find((x) => x.index === edge.partition);
       const first = ctx.model.edges.find((x) => x.partition === edge.partition) === edge;
-      if (p && first) parts.push(triangle(ctx, p.box, p.side, s, ctx.model.partitions[p.index]!.label));
+      if (p && first) parts.push(triangle(ctx, p.box, p.side, p.stem, s, ctx.model.partitions[p.index]!.label));
       return `<g${attrs({ class: cls, "data-to": edge.to.id })}>${parts.join("")}</g>`;
     }
 
@@ -246,7 +246,7 @@ function endLabel(ctx: RenderContext, end: Point, next: Point, text: string, s: 
 }
 
 /** Partition triangle: tip on the entity set (inner side of `box`), flat side facing out. */
-function triangle(ctx: RenderContext, box: Box, side: "top" | "bottom" | "left" | "right", s: Style, text: string | null): string {
+function triangle(ctx: RenderContext, box: Box, side: "top" | "bottom" | "left" | "right", stem: number, s: Style, text: string | null): string {
   const [x0, y0, x1, y1] = [box.x, box.y, box.x + box.w, box.y + box.h];
   const cx = (x0 + x1) / 2;
   const cy = (y0 + y1) / 2;
@@ -257,13 +257,17 @@ function triangle(ctx: RenderContext, box: Box, side: "top" | "bottom" | "left" 
     [[cx, y1], [x0, y0], [x1, y0]];
   const d = `M${pts.map(([x, y]) => `${n(x!)} ${n(y!)}`).join(" L")} Z`;
   const node = ctx.theme.styles.entity ?? ctx.theme.styles.storage;
-  let out = `<path${attrs({ d, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": node.strokeWidth * 0.75, "stroke-linejoin": "round" })}/>`;
+  // The line from the tip back to the entity set (as on the FMC reference sheet).
+  const [tx, ty] = pts[0]!;
+  const back = { right: [-stem, 0], left: [stem, 0], bottom: [0, -stem], top: [0, stem] }[side];
+  let out = `<path${attrs({ d: `M${n(tx!)} ${n(ty!)} L${n(tx! + back[0]!)} ${n(ty! + back[1]!)}`, fill: "none", stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`;
+  out += `<path${attrs({ d, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": node.strokeWidth * 0.75, "stroke-linejoin": "round" })}/>`;
   if (text) {
-    // Criterion beside the triangle, across from its arcs.
-    const normal = side === "left" || side === "right" ? { x: 0, y: -1 } : { x: 1, y: 0 };
-    const at = { x: cx, y: cy };
-    // Clear of the arcs leaving the flat side (they run along it before turning away).
-    out += edgeLabel(ctx, text, at, normal, (side === "left" || side === "right" ? box.h : box.w) / 2 + 12, s);
+    // Criterion at the first corner of the flat side, outward (where the arcs don't start).
+    const corner =
+      side === "right" ? { x: x1, y: y0 } : side === "left" ? { x: x0, y: y0 } : side === "bottom" ? { x: x1, y: y1 } : { x: x1, y: y0 };
+    const out_ = side === "left" ? { x: -1, y: 0 } : { x: 1, y: 0 };
+    out += edgeLabel(ctx, text, corner, out_, 4, s);
   }
   return out;
 }

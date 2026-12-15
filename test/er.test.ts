@@ -80,11 +80,44 @@ describe("fmc-er", () => {
     const p = layout!.partitions[0]!;
     expect(p.side).toBe("right");
     const e = layout!.boxes.get("e")!;
-    expect(p.box.x).toBe(e.x + e.w);
+    // Apart from the entity set by the stem (the line from the entity set to the tip).
+    expect(p.stem).toBeGreaterThan(0);
+    expect(p.box.x).toBe(e.x + e.w + p.stem);
     expect(model!.edges.filter((x) => x.partition === 0).map((x) => x.to.id)).toEqual(["a", "b"]);
     const svg = render(src).svg!;
     expect(svg).toContain('class="am-partition"');
     expect(svg).toContain(">origin<");
+  });
+
+  it("sizes the partition triangle like the reference sheet: flat side spans the parts", () => {
+    const src = er(`layout {\n  a . .\n  . . e\n  b . .\n}\nentity e "E"\nentity a "A"\nentity b "B"\npartition e.left: a.right b.right\n`);
+    const { model, layout, diagnostics } = compile(src);
+    expect(diagnostics).toEqual([]);
+    const p = layout!.partitions[0]!;
+    const e = layout!.boxes.get("e")!;
+    // Larger than the entity set's side, left of it (joined by the stem), flat side facing the parts.
+    expect(p.side).toBe("left");
+    expect(p.box.h).toBeGreaterThanOrEqual(e.h * 1.3);
+    expect(p.box.x + p.box.w + p.stem).toBe(e.x);
+    // Ports on the parts are kept: the arcs end on their right sides.
+    const arcs = model!.edges.filter((x) => x.partition === 0);
+    expect(arcs.map((x) => [x.to.id, x.to.side])).toEqual([["a", "right"], ["b", "right"]]);
+    // Arcs leave the flat side at different points, the upper part's arc higher.
+    expect(arcs[0]!.from.offset!).toBeLessThan(arcs[1]!.from.offset!);
+  });
+
+  it("places the relation square with relation-at; channel-at is for the other types", () => {
+    const src = (attr: string) => er(`layout {\n  a . b\n}\nentity a\nentity b\na -> b "r" { ${attr} }\n`);
+    expect(errors(src("relation-at: start"))).toEqual([]);
+    expect(errors(src("channel-at: start"))).toEqual([expect.stringContaining("use relation-at")]);
+    expect(errors(`diagram fmc-block\nagent a\nagent b\na -o- b { relation-at: start }\n`)).toEqual([expect.stringContaining("use channel-at")]);
+    // Same effect as channel-at elsewhere: the square moves toward the start.
+    const at = (attr: string) => {
+      const { model, layout } = compile(src(attr));
+      const routes = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii, layout!.symbols);
+      return routes.find((r) => r.edge.to.id === "b")!.anchor.p.x;
+    };
+    expect(at("relation-at: start")).toBeLessThan(at("relation-at: end"));
   });
 
   it("reports wrong kinds, operators and partitions", () => {

@@ -105,10 +105,11 @@ AttributeLine
   = "attribute" !IdChar _ text:String { return { kind: "attribute", text, loc: location() }; }
 
 // partition e: a b "criterion": orthogonal partitioning of e into a and b (triangle on e).
+// Ports on the parts (`a.right`, `b.top_30`) say where their arcs end.
 Partition
-  = "partition" !IdChar _ of:Endpoint _ ":" parts:(_ @IdWithLoc)+ label:(_ @String)? classes:(S @ClassRef)* attrs:(_ @AttrBlock)? {
+  = "partition" !IdChar _ of:Endpoint _ ":" parts:(_ @Endpoint)+ label:(_ @String)? classes:(S @ClassRef)* attrs:(_ @AttrBlock)? {
       return {
-        kind: "partition", of, parts: parts.map((p) => ({ id: p.id, loc: p.loc })), label: label ?? null,
+        kind: "partition", of, parts, label: label ?? null,
         classes: classes.map((c) => c.class), classLocs: classes.map((c) => c.loc), attrs: attrs ?? [], loc: location(),
       };
     }

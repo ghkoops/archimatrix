@@ -55,8 +55,11 @@ export interface LayoutResult {
    * (`labelY`, center); their own arcs attach to the symbol, not the circle.
    */
   symbols: Map<string, { box: Box; op: "--" | "->" | "<->"; dir: { x: number; y: number }; labelY: number }>;
-  /** ER partition triangles: apex on the entity set's `side`, flat side facing away. */
-  partitions: { index: number; side: "top" | "bottom" | "left" | "right"; box: Box }[];
+  /**
+   * ER partition triangles on the entity set's `side`, flat side facing away; the tip is `stem`
+   * px away from the entity set, joined to it by a line.
+   */
+  partitions: { index: number; side: "top" | "bottom" | "left" | "right"; box: Box; stem: number }[];
   /** Centers of `...` cells. */
   ellipses: { x: number; y: number; dir: EllipsisDir }[];
   /** Null without a title or with `style title { display: none }`. */
@@ -116,10 +119,11 @@ export function isCircle(n: ModelNode, s: Style): boolean {
 export const bulletOf = (n: ModelNode) => (n.kind === "entity" ? "- " : "• ");
 
 /**
- * ER relation symbol. On arcs and inside reified relations: a rectangle `along` × `across`,
- * long side along the arc; as a node of its own (n-ary): a `size` square.
+ * ER relation symbol: a rectangle `along` × `across`, long side along the arc (on arcs), or
+ * turned like its arrow (relation nodes, also inside reified relations). A relation node's
+ * cell reserves `size` × `size`, room for either orientation.
  */
-export const RELATION = { size: 22, along: 28, across: 16, gap: 6 };
+export const RELATION = { size: 28, along: 28, across: 16, gap: 6 };
 
 /** A plain (not reified) relation node: just the square, its qualifier beside it. */
 export const isRelationSquare = (n: ModelNode) => n.kind === "relation" && !n.flags.includes("reified");
@@ -190,8 +194,13 @@ export function relationLabelAt(box: Box, side: "top" | "bottom" | "left" | "rig
   }
 }
 
-/** ER partition triangle: depth (along the normal) and width (its flat side). */
-export const PARTITION = { depth: 14, width: 24, gap: 6 };
+/**
+ * ER partition triangle (after the FMC reference sheet: a tall, flat triangle whose flat side
+ * spans the parts, joined to the entity set by a short line, `stemRatio` of its depth): its flat side is at least `minScale` times the entity set's side and grows
+ * to reach the parts (up to `maxScale` times); depth `depthRatio` of the width, within
+ * `minDepth`..`maxDepth`.
+ */
+export const PARTITION = { minScale: 1.3, maxScale: 2, depthRatio: 0.18, minDepth: 14, maxDepth: 36, minWidth: 40, pad: 16, stemRatio: 1.1 };
 
 /** Start states: distance of the inner outline from the outer one. */
 export const START_INSET = 4;
@@ -918,8 +927,11 @@ function placeSymbols(model: Model, boxes: Map<string, Box>, styles: Map<string,
       dir = toward(s.arrow) ?? dir;
     }
     if (!n.flags.includes("reified")) {
-      const d = RELATION.size;
-      out.set(n.id, { box: { x: center.x - d / 2, y: center.y - d / 2, w: d, h: d }, op, dir, labelY: center.y });
+      // The same rectangle as on arcs (long side along its arrow); its arcs attach to it.
+      const [w, h] = dir.x === 0 ? [RELATION.across, RELATION.along] : [RELATION.along, RELATION.across];
+      const rect = { x: center.x - w / 2, y: center.y - h / 2, w, h };
+      boxes.set(n.id, rect);
+      out.set(n.id, { box: rect, op, dir, labelY: center.y });
       continue;
     }
     // Reified: the qualifier, and below it the symbol (upright when its participant is above/below).
@@ -960,19 +972,69 @@ function placePartitions(model: Model, boxes: Map<string, Box>): LayoutResult["p
     // Several triangles on the same side of the same entity set: spread along it.
     const same = model.partitions.map((q, j) => j).filter((j) => model.partitions[j]!.of.id === p.of.id && sides[j] === side);
     const f = p.of.offset !== null ? p.of.offset / 100 : (same.indexOf(i) + 1) / (same.length + 1);
-    const { depth, width } = PARTITION;
-    const box: Box =
-      side === "right" ? { x: e.x + e.w, y: e.y + e.h * f - width / 2, w: depth, h: width } :
-      side === "left" ? { x: e.x - depth, y: e.y + e.h * f - width / 2, w: depth, h: width } :
-      side === "bottom" ? { x: e.x + e.w * f - width / 2, y: e.y + e.h, w: width, h: depth } :
-      { x: e.x + e.w * f - width / 2, y: e.y - depth, w: width, h: depth };
-    boxes.set(partitionId(i), box);
-    out.push({ index: i, side, box });
-    // Arcs leave the flat side, spread over it.
+    const across = side === "left" || side === "right"; // the flat side runs vertically
+    const sideLength = across ? e.h : e.w;
+    const tip = across ? e.y + e.h * f : e.x + e.w * f;
+    // Where each arc ends, along the flat side's direction: the part's port, else its center.
     const arcs = model.edges.filter((x) => x.partition === i);
-    arcs.forEach((x, k) => {
-      x.from.side = side;
-      x.from.offset = arcs.length === 1 ? 50 : 15 + (70 * k) / (arcs.length - 1);
+    const targets = arcs.map((x) => {
+      const q = boxes.get(x.to.id);
+      if (!q) return tip;
+      const t = x.to.offset !== null ? x.to.offset / 100 : 0.5;
+      const pt =
+        x.to.side === "left" ? { x: q.x, y: q.y + q.h * t } :
+        x.to.side === "right" ? { x: q.x + q.w, y: q.y + q.h * t } :
+        x.to.side === "top" ? { x: q.x + q.w * t, y: q.y } :
+        x.to.side === "bottom" ? { x: q.x + q.w * t, y: q.y + q.h } :
+        { x: q.x + q.w / 2, y: q.y + q.h / 2 };
+      return across ? pt.y : pt.x;
+    });
+    // Wide enough to reach the parts with straight arcs (symmetric around the tip), within limits;
+    // several triangles on one side share it.
+    const { minScale, maxScale, depthRatio, minDepth, maxDepth, minWidth, pad, stemRatio } = PARTITION;
+    const reach = 2 * Math.max(0, ...targets.map((t) => Math.abs(t - tip))) + 2 * pad;
+    const share = same.length > 1 ? sideLength / same.length : Infinity;
+    // Within the drawing (the nodes' extent, plus 8 px), so it doesn't run into the title.
+    const nodes = [...boxes.entries()].filter(([id]) => !id.startsWith("partition:")).map(([, b]) => b);
+    const lo = Math.min(...nodes.map((b) => (across ? b.y : b.x))) - 8;
+    const hi = Math.max(...nodes.map((b) => (across ? b.y + b.h : b.x + b.w))) + 8;
+    const inside = 2 * Math.min(tip - lo, hi - tip);
+    const width = Math.max(minWidth, Math.min(Math.max(sideLength * minScale, reach), sideLength * maxScale, share, inside));
+    let depth = Math.max(minDepth, Math.min(maxDepth, width * depthRatio));
+    let stem = Math.round(depth * stemRatio);
+    // Room up to the nearest part in front of the side: stem and triangle shrink to fit, leaving
+    // space for the arcs (at least 20 px).
+    const room = Math.min(
+      ...arcs.map((x) => {
+        const q = boxes.get(x.to.id);
+        if (!q) return Infinity;
+        const d = side === "right" ? q.x - (e.x + e.w) : side === "left" ? e.x - (q.x + q.w) : side === "bottom" ? q.y - (e.y + e.h) : e.y - (q.y + q.h);
+        return d > 0 ? d - 20 : Infinity;
+      }),
+    );
+    if (stem + depth > room) {
+      const k = Math.max(0.4, room / (stem + depth));
+      depth *= k;
+      stem = Math.round(stem * k);
+    }
+    const box: Box =
+      side === "right" ? { x: e.x + e.w + stem, y: tip - width / 2, w: depth, h: width } :
+      side === "left" ? { x: e.x - stem - depth, y: tip - width / 2, w: depth, h: width } :
+      side === "bottom" ? { x: tip - width / 2, y: e.y + e.h + stem, w: width, h: depth } :
+      { x: tip - width / 2, y: e.y - stem - depth, w: width, h: depth };
+    boxes.set(partitionId(i), box);
+    out.push({ index: i, side, box, stem });
+    // Arcs leave the flat side, opposite their parts where possible (straight), in order, apart.
+    const start = tip - width / 2;
+    const order = arcs.map((_, k) => k).sort((a, b) => targets[a]! - targets[b]!);
+    // At least `step` percent apart, within 8..92 %: a forward pass, then a backward one.
+    const step = Math.min(12, 84 / Math.max(1, arcs.length - 1));
+    const at = order.map((k) => Math.max(8, Math.min(92, ((targets[k]! - start) / width) * 100)));
+    for (let j = 1; j < at.length; j++) at[j] = Math.max(at[j]!, at[j - 1]! + step);
+    for (let j = at.length - 1; j >= 0; j--) at[j] = Math.min(at[j]!, j === at.length - 1 ? 92 : at[j + 1]! - step);
+    order.forEach((k, j) => {
+      arcs[k]!.from.side = side;
+      arcs[k]!.from.offset = at[j]!;
     });
   });
   return out;

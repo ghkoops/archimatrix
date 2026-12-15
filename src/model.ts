@@ -434,7 +434,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
         kind: "edge",
         from: { id: partitionId(i), side: null, offset: null, loc: p.of.loc },
         op: "--",
-        to: { id: part.id, side: null, offset: null, loc: part.loc },
+        to: { ...part },
         label: null,
         id: null,
         idLoc: null,

@@ -5,12 +5,13 @@ diagram fmc-er "ER Diagram Template"
 
 // ---------------------------------------------------------------- layout matrix
 layout {
-  private   .  customer  .        .        .  warehouse
-  .         .  .         .        ship     .  .
-  business  .  order     .        pay      .  invoice
-  .         .  .         .        bank     .  .
-  .         .  catalog   catalog  catalog  .  .
-  .         .  license   .        .        .  .
+  private   customer  .        .
+  business  customer  .        warehouse
+  .         order     ship     .
+  .         order     pay      invoice
+  .         .         bank     .
+  .         catalog   catalog  .
+  .         license   .        .
 }
 
 // ---------------------------------------------------------------- entity sets
@@ -45,10 +46,10 @@ entity catalog "Catalog" structure {
     entity digital  "Digital"
     entity physical "Physical"
   }
-  relation belongs  "belongs to" { arrow: category }  // n-ary relation node, 1:n toward category
+  relation belongs  "belongs to" { arrow: category; label: top }  // n-ary relation node, 1:n toward category
   entity   category "Category"
-  belongs -- product
-  belongs -- category
+  belongs       -- product
+  belongs.right -- category
 }
 
 // ---------------------------------------------------------------- relations
@@ -56,14 +57,14 @@ entity catalog "Catalog" structure {
 //   a -- b  n:m      a -> b  1:n (arrow toward b)      a <- b  1:n the other way      a <-> b  1:1
 customer  ->  order "places" { card-to: 0..n; role-from: buyer }  // cardinality and role
 customer  --  customer "refers" { card-to: 0..1 }                 // recursive relation (loop)
-warehouse <-  invoice "issued by"
+warehouse <-  invoice "issued by" { relation-at: middle }
 digital   <-> license "unlocks"
 
 // n-ary relation: a node with plain arcs (--) to its participants; label: moves its name.
 relation ship "shipment" { arrow: order; label: top }
-ship -- order
-ship -- warehouse
-ship -- invoice { card-to: 0..1 }
+ship       -- order
+ship.right -- warehouse
+ship.right -- invoice { card-to: 0..1 }
 
 // Reified relation: a circle around the square; it is an entity set itself.
 relation pay "payment" reified { arrow: both }  // 1:1 between its two participants
@@ -72,7 +73,7 @@ pay  -- invoice
 bank -> pay "settles" { role-from: "payment provider" }  // the reified relation takes part
 
 // Orthogonal partitioning: an independent split of an entity set (triangle on its border).
-partition customer.left: private business "type"
+partition customer.left: private.right business.right "type"
 
 // ---------------------------------------------------------------- styling
 style title { font-size: 20 }
@@ -83,9 +84,3 @@ style edge { color: #59636e }
 style license { stroke: #9a6700 }
 
 sizing { cell 140x60 gap 60 50 }
-
-titleblock {
-  project: Example Platform
-  description: Customers, orders and the product catalog.
-  date: 2026-12-15; version: 1.0
-}

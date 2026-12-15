@@ -221,7 +221,14 @@ function drawErEdge(g: Grid, route: RoutedEdge, s: Style, model: Model, layout: 
     const p = layout.partitions.find((x) => x.index === edge.partition);
     if (p) {
       const tip = { right: "<", left: ">", bottom: "^", top: "v" }[p.side];
-      g.set(row(p.box.y + p.box.h / 2), col(p.box.x + p.box.w / 2), tip, true);
+      const [tr, tc] = [row(p.box.y + p.box.h / 2), col(p.box.x + p.box.w / 2)];
+      // The stem: from the triangle back to the entity set.
+      const back = { right: [0, -1], left: [0, 1], bottom: [-1, 0], top: [1, 0] }[p.side];
+      for (let r = tr + back[0]!, c = tc + back[1]!; ; r += back[0]!, c += back[1]!) {
+        if (g.isFixed(r, c) || Math.abs(r - tr) > 20 || Math.abs(c - tc) > 40) break;
+        g.set(r, c, back[0] ? "|" : "-", true);
+      }
+      g.set(tr, tc, tip, true);
     }
     return;
   }

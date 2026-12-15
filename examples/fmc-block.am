@@ -92,14 +92,3 @@ style sub_1 { stroke: #0969da }  // an edge, by its #name
 
 // All sizes are minimums: tracks grow with their content.
 sizing { cell 150x70 gap 70 50 rows 70 70 40 padding 24 }
-
-// ---------------------------------------------------------------- title block
-titleblock {
-  project: Example Platform
-  description: All block diagram elements: agents, storages, channels, nesting, tables and templates.
-  company: ACME Corp.
-  creator: J. Smith; reviewer: J. Doe
-  date: 2026-12-15; version: 1.0
-  position: bottom right
-  frame: on
-}

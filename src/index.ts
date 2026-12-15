@@ -65,6 +65,7 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
     return { model, layout: null, diagnostics };
   }
   diagnostics.push(...type.validate(model));
+  diagnostics.push(...checkPositionAttrs(model));
 
   // Report unknown style attributes once.
   const theme = options.theme ?? defaultTheme;
@@ -269,3 +270,25 @@ export type { DiagramType, RenderContext } from "./diagrams/registry.js";
 export type { Model, ModelNode } from "./model.js";
 export type { LayoutResult, Box } from "./layout/grid.js";
 export type * from "./syntax/ast.js";
+
+/**
+ * `channel-at` places a channel (block diagrams) or an edge's label; ER edges carry a relation
+ * square instead, placed with `relation-at`. Each name belongs to its diagram types.
+ */
+function checkPositionAttrs(model: Model): Diagnostic[] {
+  const er = model.type === "fmc-er";
+  const all = [
+    ...model.edges.filter((e) => e.partition === undefined).flatMap((e) => e.attrs),
+    ...model.styles.flatMap((r) => r.attrs),
+    ...[...model.nodes.values()].flatMap((n) => n.attrs),
+  ];
+  const out: Diagnostic[] = [];
+  for (const a of all) {
+    if (er && a.key === "channel-at") {
+      out.push(error(`ER diagrams have relations, not channels: use relation-at (relation-at: ${a.values.join(" ")})`, a.loc));
+    } else if (!er && a.key === "relation-at") {
+      out.push(error(`relation-at belongs to ER diagrams; use channel-at here (channel-at: ${a.values.join(" ")})`, a.loc));
+    }
+  }
+  return out;
+}

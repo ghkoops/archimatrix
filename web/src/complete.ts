@@ -206,6 +206,18 @@ const ATTRS: Record<string, AttrInfo> = {
       ["middle", "halfway along the path"],
     ],
   },
+  "relation-at": {
+    detail: "where the relation square sits on the edge",
+    on: ["edge"],
+    example: "relation-at: middle",
+    values: [
+      ["bend", "on the first bend"],
+      ["bend 2", "on the second bend"],
+      ["start", "near the from entity set"],
+      ["end", "near the to entity set"],
+      ["middle", "halfway along the path"],
+    ],
+  },
   shape: {
     detail: "rounded box or circle",
     on: ["state", "entity"],
@@ -480,6 +492,8 @@ function attrKeys(target: string, s: Scan): Completion[] {
         ? true
         : a.on.includes(kind) || (a.on.includes("any-node") && kind !== "edge" && kind !== "title");
     if (!fits) continue;
+    // ER edges carry relation squares (relation-at), the other types channels/labels (channel-at).
+    if (key === (s.type === "fmc-er" ? "channel-at" : "relation-at")) continue;
     items.push({ label: key, insert: `${key}: `, kind: "attribute", detail: a.detail, doc: a.example });
   }
   // Attributes only this kind of target has (capacity, shape, channel-at, …) first.
@@ -607,6 +621,11 @@ export function complete(text: string, pos: number): CompletionResult | null {
     return at(before.length - token.length, items, true);
   }
   if (first === "partition") {
+    const dot = token.lastIndexOf(".");
+    if (dot > 0) {
+      const items: Completion[] = SIDES.map((side) => ({ label: side, insert: side, kind: "value" as const, detail: nth === 1 ? `triangle on the ${side} side` : `arc ends at the ${side} side`, doc: `${token.slice(0, dot)}.${side}, or a point on it: ${token.slice(0, dot)}.${side}_30` }));
+      return at(before.length - token.length + dot + 1, items, true);
+    }
     if (nth === 1 || trimmed.includes(":")) return at(wordFrom, idItems(s, (n) => `${n.kind} ${n.label ?? ""}`).filter((i) => s.decls.find((d) => d.id === i.label)?.kind !== "relation"), true);
     return null;
   }

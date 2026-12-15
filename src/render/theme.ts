@@ -30,7 +30,7 @@ export interface Style {
   rMarker: "top" | "bottom" | "left" | "right" | null;
   /** Shared channels (`channel` nodes): the agent requests go to (draws the R marker); null = plain channel. */
   responder: string | null;
-  /** Edges: where the channel/label sits on the path (`channel-at: bend 2`); null = automatic. */
+  /** Edges: where the channel/label (ER: relation square) sits on the path (`channel-at: bend 2`, ER `relation-at`); null = automatic. */
   channelAt: { at: "start" | "middle" | "end" | "bend"; n: number } | null;
   /** Edges: id of a node or named edge to line the channel/label up with. */
   align: string | null;
@@ -143,7 +143,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -228,12 +228,14 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       case "responder":
         s.responder = String(first);
         break;
-      case "channel-at": {
-        // channel-at: start | middle | end | bend [n]
+      case "channel-at":
+      case "relation-at": {
+        // channel-at: start | middle | end | bend [n]; relation-at is its name in ER diagrams
+        // (where the edge carries a relation square, not a channel).
         const [at, n] = a.values;
         const nth = n === undefined ? 1 : Number(n);
         if (!["start", "middle", "end", "bend"].includes(String(at)) || (n !== undefined && (at !== "bend" || !Number.isInteger(nth) || nth < 1))) {
-          diagnostics?.push(warning(`Invalid channel-at "${a.values.join(" ")}" (expected: start|middle|end|bend [n])`, a.loc));
+          diagnostics?.push(warning(`Invalid ${a.key} "${a.values.join(" ")}" (expected: start|middle|end|bend [n])`, a.loc));
           break;
         }
         s.channelAt = { at: at as "start" | "middle" | "end" | "bend", n: nth };

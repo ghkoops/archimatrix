@@ -185,7 +185,8 @@ export interface AttributeLine {
 export interface Partition {
   kind: "partition";
   of: Endpoint;
-  parts: { id: string; loc: Range }[];
+  /** The parts; a port (`a.right`) says where the arc ends. */
+  parts: Endpoint[];
   label: string | null;
   classes: string[];
   classLocs: Range[];
