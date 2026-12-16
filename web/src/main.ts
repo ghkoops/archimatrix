@@ -301,7 +301,7 @@ function showDiagnostics(text: string, diagnostics: Diagnostic[]) {
   for (const d of diagnostics) {
     const block = document.createElement("div");
     block.className = d.severity;
-    block.textContent = formatDiagnostics(text, [d], "diagram.am");
+    block.textContent = formatDiagnostics(text, [d], fileName("am"));
     if (d.range) {
       // Click a problem to jump to it.
       block.classList.add("jump");
@@ -2921,8 +2921,19 @@ for (const b of scaleButtons) {
 
 // ------------------------------------------------------------------ downloads
 
+/** The title block's `diagram:` field, if any (as shown: quotes and a trailing comment removed). */
+function titleBlockDiagram(text: string): string | null {
+  const block = /^\s*titleblock\s*\{([^}]*)\}/m.exec(text)?.[1];
+  const m = block && /(?:^|[;\n])\s*diagram\s*:\s*("(?:[^"\\\n]|\\.)*"|[^;\n]*)/.exec(block);
+  if (!m) return null;
+  const v = m[1]!.trim();
+  if (v.startsWith('"')) return v.slice(1, -1).replace(/\\(["\\n])/g, (_, c: string) => (c === "n" ? " " : c)).trim() || null;
+  return v.replace(/\s*\/\/.*$/, "").trim() || null;
+}
+
+/** File name for downloads and messages: the diagram's title, else the title block's `diagram:`, else "diagram". */
 function fileName(ext: string) {
-  const title = diagramTitle(doc());
+  const title = diagramTitle(doc()) ?? titleBlockDiagram(doc());
   const base = (title || "diagram").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "diagram";
   return `${base}.${ext}`;
 }
