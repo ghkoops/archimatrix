@@ -62,7 +62,9 @@ describe("compact sequences with places", () => {
     expect(m.nodes.get("t")!.sequence).toEqual(["T1", { place: true, marked: false }, "T2", { place: true, marked: true }, "T3"]);
     const { svg, diagnostics } = render(src);
     expect(diagnostics).toEqual([]);
-    const t = /<g data-id="t"[^]*?<\/g>/.exec(svg!)![0];
+    // Without the rows' groups and their (invisible) hit rects.
+    const flat = svg!.replace(/<g data-label="\d+">([^]*?)<\/g>/g, "$1").replace(/<rect[^>]*pointer-events="all"\/>/g, "");
+    const t = /<g data-id="t"[^]*?<\/g>/.exec(flat)![0];
     expect(t.match(/<rect/g)).toHaveLength(3);
     expect(t.match(/<circle/g)).toHaveLength(3); // two places, one token
   });

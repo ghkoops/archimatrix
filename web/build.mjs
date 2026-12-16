@@ -1,7 +1,7 @@
 // Build the live editor into web/dist: bundles web/src/main.ts (with the archimatrix
 // library) for the browser and copies the page, styles, examples and spec.
 import { build } from "esbuild";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -38,7 +38,17 @@ export async function buildWeb() {
   writeFileSync(join(out, "examples.json"), JSON.stringify(examples));
   copyFileSync(join(root, "docs/spec.md"), join(out, "spec.md"));
 
-  console.log(`web/dist: app.js, worker.js, ${examples.length} examples, spec`);
+  // Lucide icon keywords (search by keyword, as on lucide.dev), from the devDependency
+  // lucide-static (same version as lucide). Without it, icons are found by name only.
+  const tagsFile = join(root, "node_modules/lucide-static/tags.json");
+  let tags = 0;
+  if (existsSync(tagsFile)) {
+    const all = JSON.parse(readFileSync(tagsFile, "utf8"));
+    tags = Object.keys(all).length;
+    writeFileSync(join(out, "icon-tags.json"), JSON.stringify(all));
+  }
+
+  console.log(`web/dist: app.js, worker.js, ${examples.length} examples, spec${tags ? `, ${tags} icon keywords` : ", no icon keywords (npm install lucide-static)"}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

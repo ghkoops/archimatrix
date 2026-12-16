@@ -193,6 +193,7 @@ export const fmcPetri: DiagramType = {
       const content: string[] = [];
       let y = box.y;
       let runStart = box.y;
+      let label = -1;
       rows.forEach((row) => {
         const h = row.box.h;
         if (row.place) {
@@ -214,12 +215,17 @@ export const fmcPetri: DiagramType = {
           runStart = y + h;
         } else {
           if (y > runStart) content.push(`<line${attrs({ x1: box.x, y1: y, x2: box.x + box.w, y2: y, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`);
+          // Each label's row is its own group (the editor selects a row by it).
+          label++;
+          const at = content.length;
+          content.push(`<rect${attrs({ x: box.x, y, width: box.w, height: h, fill: "none", "pointer-events": "all" })}/>`);
           if (row.dots) content.push([-1, 0, 1].map((d) => `<circle${attrs({ cx, cy: y + h / 2 + d * 3.5, r: 1.2, fill: s.stroke })}/>`).join(""));
           else if (row.icon) {
             // Text beside the icon (drawn with the node, see iconBox).
             const t = centeredText(node, row.lines, row.icon, row.box, ctx.measure);
             content.push(textBlock(row.lines, t.x, t.y, s, "middle"));
           } else content.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
+          content.splice(at, content.length - at, `<g${attrs({ "data-label": label })}>${content.slice(at).join("")}</g>`);
         }
         y += h;
       });

@@ -220,3 +220,73 @@ group("stripTrailing", () => {
     expect(kept.map(2)).toBe(2);
   });
 });
+
+group("compact sequence rows", () => {
+  it("finds each label string and its own block; the last block is the node's", () => {
+    const src = `diagram fmc-petri "x"\ntransition t "A" { icon: x } () "B" "C" { fill: red }\n`;
+    const n = describe(src).map!.nodes.find((x) => x.id === "t")!;
+    expect(n.labels.map((l) => l.raw)).toEqual(["A", "B", "C"]);
+    expect(n.labels[0]!.block && src.slice(n.labels[0]!.block.open, n.labels[0]!.block.close + 1)).toBe("{ icon: x }");
+    expect(n.labels[1]!.block).toBeNull();
+    expect(n.labels[2]!.block).toBeNull();
+    expect(n.labelAttrs[0]!.map((a) => a.key)).toEqual(["icon"]);
+  });
+
+  it("adds, changes and removes a row's icon", () => {
+    const src = `diagram fmc-petri "x"\ntransition t "A" "B"\n`;
+    const map = () => describe(cur).map!.nodes.find((x) => x.id === "t")!;
+    let cur = src;
+    const set = (i: number, v: string | null) => {
+      const n = map();
+      const l = n.labels[i]!;
+      const decl = l.block ? { from: l.end, end: l.block.close + 1, attrs: n.labelAttrs[i] ?? [] } : { from: l.end, end: l.end, attrs: [] };
+      cur = applyEdits(cur, setAttr(cur, decl, "icon", v));
+    };
+    set(0, "cloud");
+    expect(cur).toContain(`"A" { icon: cloud } "B"`);
+    set(0, "database");
+    expect(cur).toContain(`"A" { icon: database } "B"`);
+    set(0, null);
+    expect(cur).toBe(src);
+  });
+});
+
+group("matrix rows / columns added with +", () => {
+  it("moves into an added row above and column on the left; unused ones are dropped", async () => {
+    const { padGrid, unpadGrid, moveInGrid } = await import("../web/src/edit.js");
+    const g = [
+      ["a", "b"],
+      [".", "c"],
+    ];
+    const pad = { top: 1, left: 1, bottom: 1, right: 1 };
+    const p = padGrid(g, pad);
+    expect(p).toEqual([
+      [".", ".", ".", "."],
+      [".", "a", "b", "."],
+      [".", ".", "c", "."],
+      [".", ".", ".", "."],
+    ]);
+    // c (at 1,1 → padded 2,2) moves to the new top-left corner.
+    const moved = moveInGrid(p, [[2, 2]], "c", [0, 0]) as string[][];
+    expect(unpadGrid(moved, pad, 2, 2)).toEqual([
+      ["c", ".", "."],
+      [".", "a", "b"],
+    ]);
+    // Moved into the original area: the added rows / columns go again.
+    const back = moveInGrid(p, [[2, 2]], "c", [2, 1]) as string[][];
+    expect(unpadGrid(back, pad, 2, 2)).toEqual([
+      ["a", "b"],
+      ["c", "."],
+    ]);
+  });
+
+  it("keeps empty leading rows / columns that were already there", async () => {
+    const { padGrid, unpadGrid } = await import("../web/src/edit.js");
+    const g = [
+      [".", "."],
+      [".", "a"],
+    ];
+    const pad = { top: 1, left: 0, bottom: 0, right: 0 };
+    expect(unpadGrid(padGrid(g, pad), pad, 2, 2)).toEqual(g);
+  });
+});

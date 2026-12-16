@@ -1218,6 +1218,16 @@ body.resizing.stacked {
   color: var(--on-amber-container);
 }
 
+#complete-list .badge.icon {
+  background: none;
+  color: var(--on-surface);
+}
+
+#complete-doc .doc-icon {
+  margin: 6px 0;
+  color: var(--on-surface);
+}
+
 #complete-list li.empty {
   color: var(--outline);
   cursor: default;
@@ -1339,6 +1349,15 @@ body.resizing.stacked {
 
 #preview .am-sel {
   filter: drop-shadow(0 0 1.5px var(--brand-amber)) drop-shadow(0 0 4px var(--brand-amber));
+}
+
+/* A selected row of a compact sequence: tinted (its hit rect has no fill of its own). */
+#preview [data-label].am-sel {
+  filter: none;
+}
+
+#preview [data-label].am-sel > rect:first-child {
+  fill: rgb(224 161 0 / 0.22);
 }
 
 #ctx {
@@ -1514,6 +1533,61 @@ body.resizing.stacked {
   color: var(--on-surface-variant);
 }
 
+/* Icon search below the icon field: preview, name, the keyword it was found by. */
+.icon-picker {
+  max-height: 220px;
+  margin: 6px 0 0 80px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface);
+  list-style: none;
+}
+
+.icon-picker[hidden] {
+  display: none;
+}
+
+.icon-picker li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: var(--r-sm);
+  color: var(--on-surface);
+  font: 12px var(--font-mono);
+  cursor: pointer;
+}
+
+.icon-picker li svg {
+  flex: none;
+}
+
+.icon-picker li:hover,
+.icon-picker li[aria-selected="true"] {
+  background: var(--surface-high);
+}
+
+.icon-picker .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.icon-picker .kw {
+  margin-left: auto;
+  color: var(--outline);
+  font: 11px var(--font-body);
+  white-space: nowrap;
+}
+
+.icon-picker li.more {
+  color: var(--outline);
+  font: 11px var(--font-body);
+  cursor: default;
+}
+
 .ctx-swatch {
   position: relative;
   width: 28px;
@@ -1586,14 +1660,37 @@ body.resizing.stacked {
     border-color var(--state);
 }
 
-.ctx-cell.empty,
-.ctx-cell.add {
+.ctx-cell.empty {
   border: 1px dashed var(--outline-variant);
   background: none;
 }
 
-.ctx-cell.add {
+/* Rows / columns added with "+" (not in the source until something moves there). */
+.ctx-cell.new {
   opacity: 0.55;
+}
+
+/* "+" bars on the four sides of the matrix: add a row / column there. */
+.ctx-add {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 1px dashed var(--outline-variant);
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--outline);
+  font: 600 12px/1 var(--font-mono);
+  cursor: pointer;
+  opacity: 0.6;
+  transition:
+    opacity var(--state),
+    border-color var(--state);
+}
+
+.ctx-add:hover {
+  border-color: var(--brand-amber);
+  color: var(--on-surface);
+  opacity: 1;
 }
 
 .ctx-cell.own {

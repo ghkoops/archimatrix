@@ -399,6 +399,60 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     }
   }
 
+  // `route-x` / `route-y` on edges: `<node|edge>`, `<node> <node>` (the gap) or `<node> <side>`.
+  const ROUTE_SIDES = { "route-x": ["left", "right", "center"], "route-y": ["top", "bottom", "middle"] } as const;
+  const routeOf = (e: Edge, key: "route-x" | "route-y") => [...e.attrs].reverse().find((x) => x.key === key) ?? null;
+  for (const n of model.nodes.values()) {
+    for (const a of n.attrs) if (a.key === "route-x" || a.key === "route-y") diagnostics.push(warning(`"${a.key}" only applies to edges`, a.loc));
+  }
+  /** Check a route value: "edge" when it names an edge (self-references and cycles are checked per edge). */
+  const checkRoute = (a: Attr, key: "route-x" | "route-y"): "edge" | "ok" | "bad" => {
+    const [ref, second] = a.values.map(String);
+    const usage = `${key}: <node|edge> | ${key}: <node> <node> | ${key}: <node> <${ROUTE_SIDES[key].join("|")}>`;
+    if (a.values.length > 2 || ref === undefined) {
+      diagnostics.push(error(`${key} takes an id, two nodes, or a node and a side: ${usage}`, a.loc));
+      return "bad";
+    }
+    if (second !== undefined) {
+      if (!model.nodes.has(ref)) diagnostics.push(error(`Unknown node "${ref}" in ${key}`, a.loc));
+      else if (!(ROUTE_SIDES[key] as readonly string[]).includes(second) && !model.nodes.has(second)) {
+        const other = key === "route-x" ? ROUTE_SIDES["route-y"] : ROUTE_SIDES["route-x"];
+        const hint = (other as readonly string[]).includes(second) ? ` ("${second}" is a side for ${key === "route-x" ? "route-y" : "route-x"})` : "";
+        diagnostics.push(error(`"${second}" in ${key} is neither a node nor one of ${ROUTE_SIDES[key].join(", ")}${hint}`, a.loc));
+      } else if (second === ref) diagnostics.push(error(`${key} needs two different nodes to find the gap between them`, a.loc));
+      return "ok";
+    }
+    if (!model.nodes.has(ref) && !edgeIds.has(ref)) {
+      diagnostics.push(error(`Unknown id "${ref}" in ${key} (name an edge with #name to follow it)`, a.loc));
+      return "bad";
+    }
+    return model.nodes.has(ref) ? "ok" : "edge";
+  };
+  for (const r of model.styles) {
+    for (const a of r.attrs) if (a.key === "route-x" || a.key === "route-y") checkRoute(a, a.key);
+  }
+  for (const e of model.edges) {
+    for (const key of ["route-x", "route-y"] as const) {
+      const a = routeOf(e, key);
+      if (!a || checkRoute(a, key) !== "edge") continue;
+      const ref = String(a.values[0]);
+      if (ref === e.id) {
+        diagnostics.push(error(`Edge cannot follow its own ${key}`, a.loc));
+        continue;
+      }
+      const seen = new Set<Edge>([e]);
+      for (let cur = edgeIds.get(ref); cur; ) {
+        if (seen.has(cur)) {
+          diagnostics.push(error(`Circular ${key}: "${ref}" follows back to this edge`, a.loc));
+          break;
+        }
+        seen.add(cur);
+        const next = routeOf(cur, key);
+        cur = next && next.values.length === 1 ? edgeIds.get(String(next.values[0])) : undefined;
+      }
+    }
+  }
+
   // `style state { … }` names the node kind (outside state diagrams, a node with that id is meant);
   // `style title { … }` the title, unless a node is called `title`.
   model.styles = model.styles.map((r) =>
@@ -567,7 +621,7 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
   });
   // On edges every `align` value is an id (`align: a b`); on nodes the values after the first are sides.
   const edgeAttr = (a: Attr): Attr =>
-    a.key === "align" ? { ...a, values: a.values.map((v) => (typeof v === "string" ? id(v) : v)) } : attr(a);
+    a.key === "align" || a.key === "route-x" || a.key === "route-y" ? { ...a, values: a.values.map((v) => (typeof v === "string" ? id(v) : v)) } : attr(a);
   const copy = (stmts: Statement[]): Statement[] =>
     stmts.map((s): Statement => {
       switch (s.kind) {

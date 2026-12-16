@@ -241,6 +241,23 @@ a.bottom -> b
 
 If several edges compete for the same side of a node, some of them have to take a detour. To avoid that, rearrange the matrix or pin the sides yourself.
 
+`route-y` chooses where the path's horizontal part runs, and `route-x` its vertical part:
+
+| Value | Line |
+|---|---|
+| `route-y: <node> <node>` | middle of the gap between the two nodes (where they overlap on that axis: halfway between their centers) |
+| `route-y: <node> top\|bottom\|middle` | that side (or the center) of the node; `route-x` takes `left\|right\|center` |
+| `route-y: <node>` | the node's center |
+| `route-y: <edge>` | the same line as the named edge (`#name`): its own `route-y`, else the middle horizontal part of its path. A straight vertical edge has none: edges sharing an end with it branch off in the gap nearest that end (a fan from the same node), others at its middle |
+
+Only paths with a part on that line are considered (they may take a detour through the gaps to reach it); if no path can have one, the edge is routed as usual. Edges that share an end and run on the same line overlap there instead of avoiding each other, so a class draws a fan with one shared line:
+
+```
+ready.bottom -> change_node.top .fan
+ready.bottom -> change_pool.top .fan
+style .fan { route-y: change_preset change_node }
+```
+
 Channel circles and labels sit in the middle of the longest stretch of the path that crosses no box border. Parallel edges crossing the same gap line up: their channels and labels get the same height (vertical edges) or x position (horizontal edges), as long as each still fits between the borders. Use `align` (see Styling) to choose explicitly, e.g. `align: <node> <node>` for the gap between two nodes.
 
 ## Title block
@@ -617,6 +634,7 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 | `responder` | `channel` nodes: `responder: <agent>` makes the shared channel a request/response channel towards that agent (see [Shared channels](#shared-channels)); `r-marker` on the channel node places its marker |
 | `channel-at` | edges: `channel-at: bend` puts the channel (and label) on the first bend of the path; `bend 2` on the second (the last one if there are fewer), `start` / `end` near the respective node, `middle` halfway along the path. Overrides automatic alignment and `align` |
 | `relation-at` | ER diagrams, edges: the same for the relation square (and its qualifier), e.g. `relation-at: middle`. In ER diagrams it replaces `channel-at`, which is reserved for the other types (each name is an error in the other's diagrams) |
+| `route-x`, `route-y` | edges: where the path's vertical / horizontal part runs: `<node> <node>` (the gap), `<node> <side>`, `<node>` (its center) or a named edge (its line); see [Routing](#routing). On nodes: warning |
 | `align` | nodes: `align: <node> <top\|bottom\|left\|right\|center\|middle …>` moves those sides of a node's box onto the same sides of another node, e.g. `align: fleet_images top` (the other node may be nested elsewhere). `center` / `middle` line up the horizontal / vertical center instead and keep the box's own size (`align: ready center`); for these the box may also move into the empty cells (`.`) beside its cell area, across its whole span (a start state in row 1 next to a composite state spanning rows 1–2 centers on it when the cell below it is empty); where the box would leave that area it shrinks evenly on both sides. Per side: `align-top`, `align-bottom`, `align-left`, `align-right`, `align-center`, `align-middle: <node>`, so different sides can follow different nodes (`align-top: game_backups; align-bottom: fleet_images`). The box only shrinks within its own cell area; reaching outside it gives a warning. A node with children lays them out again inside its new box (a warning if they no longer fit); it cannot align with its own children or parents. Not available for non-rectangular (L/T/U) nodes. The other node can also be a port, `<node>.<side>[_<percent>]`, which stands for that point on its outline: `align: node_1.fleet_agent.right_75 middle` centers a node on the point where an edge from `right_75` leaves, so that edge runs straight. Small fixed-size nodes (channels, places, relation squares, NOPs) keep their size and move instead: the named side onto the other node's side (both of `top`/`bottom` or `left`/`right`: centered between them), `center` / `middle` onto its center; they too stay within their cell area. Edges: `align: <id>` puts the channel/label at the same height (vertical line) or x position (horizontal line) as the channel/label of the named edge (`#name`) or the center of the node `<id>`. `align: <node> <node>` puts it in the middle of the gap between the facing sides of the two nodes instead, e.g. `align: node game_files` for every line running from `node` down to `game_files`, wherever inside them the lines start and end (on an axis where the nodes overlap, halfway between their centers). It moves along the line, between the box borders it crosses; if the line has no matching point, the default position is kept. Unknown ids and circular references are errors. Node-only attributes (`align-top` …, `table-align`, `human-size`) give a warning on edges |
 | `corner-radius` | `corner-radius: 12`. On edges: rounded bends (default `8`; `0` = sharp). On storages: corner radius of the outline, capped at a pill (default: as round as possible). Agents are always angular; setting it on an agent gives a warning |
 | `human-size` | `human-size: 40` (height of the human figure in px, default `40`) |

@@ -65,6 +65,55 @@ function openBrace(text: string, from: number, to: number): number {
   return -1;
 }
 
+/**
+ * The label strings of a declaration after its id (`from`) up to its end: each string's range
+ * and its own `{ … }` block in a compact sequence (`"T1" { icon: x } () "T2"`). A block after
+ * the last label that ends the declaration is the node's own block, not the label's.
+ */
+export function labelParts(text: string, from: number, end: number): { start: number; end: number; raw: string; block: { open: number; close: number } | null }[] {
+  const out: { start: number; end: number; raw: string; block: { open: number; close: number } | null }[] = [];
+  const skip = (i: number) => {
+    while (i < end && /\s/.test(text[i]!)) i++;
+    return i;
+  };
+  /** Index of the bracket closing the one at `i` (strings skipped), or -1. */
+  const closing = (i: number, open: string, close: string) => {
+    let depth = 0;
+    for (let j = i; j < end; j++) {
+      if (text[j] === '"') {
+        const s = stringAt(text, j);
+        if (s) j = s.end - 1;
+      } else if (text[j] === open) depth++;
+      else if (text[j] === close && --depth === 0) return j;
+    }
+    return -1;
+  };
+  let i = skip(from);
+  while (i < end) {
+    if (text[i] === '"') {
+      const s = stringAt(text, i);
+      if (!s) break;
+      let block: { open: number; close: number } | null = null;
+      const b = skip(s.end);
+      if (text[b] === "{") {
+        const c = closing(b, "{", "}");
+        if (c < 0) break;
+        block = { open: b, close: c };
+        i = skip(c + 1);
+      } else i = b;
+      out.push({ ...s, block });
+    } else if (text[i] === "(") {
+      const c = closing(i, "(", ")");
+      if (c < 0) break;
+      i = skip(c + 1);
+    } else break;
+  }
+  // The last label's block ends the declaration: it is the node's own.
+  const last = out[out.length - 1];
+  if (last?.block && !text.slice(last.block.close + 1, end).trim()) last.block = null;
+  return out;
+}
+
 /** The `{ … }` block of a declaration whose head ends at `from` and that ends at `end`. */
 export function blockOf(text: string, from: number, end: number): { open: number; close: number } | null {
   const open = openBrace(text, from, end);
@@ -237,6 +286,33 @@ export function trimGrid(grid: Grid, keepRows: number, keepCols: number): Grid {
     for (const r of g) r.length = Math.min(r.length, w - 1);
   }
   return g;
+}
+
+/** Empty rows / columns added around a grid in the Move panel ("+"), not yet in the source. */
+export interface GridPad {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+}
+
+/** The grid with the added empty rows and columns around it. */
+export function padGrid(grid: Grid, pad: GridPad): Grid {
+  const width = Math.max(...grid.map((r) => r.length)) + pad.left + pad.right;
+  const row = (r: string[]) => [...Array(pad.left).fill("."), ...r, ...Array(width - pad.left - r.length).fill(".")];
+  const empty = () => Array(width).fill(".");
+  return [...Array.from({ length: pad.top }, empty), ...grid.map(row), ...Array.from({ length: pad.bottom }, empty)];
+}
+
+/**
+ * After an edit of a padded grid: drop the added rows and columns that stayed empty (leading
+ * ones up to the number added; trailing ones beyond the original size, see trimGrid).
+ */
+export function unpadGrid(grid: Grid, pad: GridPad, rows: number, cols: number): Grid {
+  let g = grid.map((r) => [...r]);
+  for (let i = 0; i < pad.top && g.length > 1 && g[0]!.every((c) => c === "."); i++) g.shift();
+  for (let i = 0; i < pad.left && g.every((r) => (r[0] ?? ".") === ".") && Math.max(...g.map((r) => r.length)) > 1; i++) g = g.map((r) => r.slice(1));
+  return trimGrid(g, rows, cols);
 }
 
 /**

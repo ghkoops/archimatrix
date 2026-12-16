@@ -60,3 +60,22 @@ describe("live editor autocompletion", () => {
     expect(filter(r.items, "dashed").map((i) => i.label)).toEqual(["variant"]);
   });
 });
+
+describe("icon search", () => {
+  it("finds icons by keyword after the name matches, and shows the keyword", async () => {
+    const { setIconTags } = await import("../web/src/icontags.js");
+    const { filter, iconItems, matchedKeyword } = await import("../web/src/complete.js");
+    setIconTags({ "cloud-rain": ["weather", "shower"], "umbrella": ["rain", "weather"], "arrow-down-0-1": ["sort", "numerical"] });
+    const items = iconItems();
+    const weather = filter(items, "weather").map((c) => c.label);
+    expect(weather.slice(0, 2).sort()).toEqual(["cloud-rain", "umbrella"]);
+    // A name match ranks above a keyword match.
+    const rain = filter(items, "rain").map((c) => c.label);
+    expect(rain.indexOf("cloud-rain")).toBeLessThan(rain.indexOf("umbrella"));
+    expect(matchedKeyword(items.find((c) => c.label === "umbrella")!, "rai")).toBe("rain");
+    // Lucide's own spelling of digits maps onto the derived name.
+    expect(items.find((c) => c.label === "arrow-down-01")?.keywords).toEqual(["sort", "numerical"]);
+    expect(items[0]!.icon).toBe(items[0]!.label);
+    setIconTags(null);
+  });
+});

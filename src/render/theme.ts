@@ -36,6 +36,12 @@ export interface Style {
   /** Edges: id of a node or named edge to line the channel/label up with. */
   align: string | null;
   /**
+   * Edges: where the path's horizontal (`routeY`) / vertical (`routeX`) part runs, as written:
+   * `<node|edge>`, `<node> <node>` (middle of the gap) or `<node> <side>`. null = automatic.
+   */
+  routeX: string[] | null;
+  routeY: string[] | null;
+  /**
    * Edges: second node of `align: <a> <b>`; the channel/label lines up with the middle of the
    * gap between the facing sides of `a` and `b`. null = align with `align` itself.
    */
@@ -122,6 +128,8 @@ const base: Style = {
   labelAlign: null,
   align: null,
   alignGap: null,
+  routeX: null,
+  routeY: null,
   channelAt: null,
   rMarker: null,
   responder: null,
@@ -172,7 +180,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -256,6 +264,15 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       }
       case "responder":
         s.responder = String(first);
+        break;
+      case "route-x":
+      case "route-y":
+        // Checked in the model (ids, sides); here only kept.
+        if (a.values.length < 1 || a.values.length > 2) {
+          diagnostics?.push(warning(`Invalid ${a.key} "${a.values.join(" ")}" (expected: <id>, <node> <node> or <node> <side>)`, a.loc));
+          break;
+        }
+        s[a.key === "route-x" ? "routeX" : "routeY"] = a.values.map(String);
         break;
       case "channel-at":
       case "relation-at": {

@@ -1,6 +1,7 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
-import { complete, filter, type Completion, type CompletionResult } from "./complete.js";
+import { complete, filter, iconItems, matchedKeyword, type Completion, type CompletionResult } from "./complete.js";
+import { iconKeywords, loadIconTags } from "./icontags.js";
 import {
   applyEdits,
   attrValue,
@@ -17,12 +18,14 @@ import {
   setLabel,
   stripTrailing,
   subtree,
-  trimGrid,
+  padGrid,
+  unpadGrid,
   writeGrid,
   type Edit,
+  type GridPad,
 } from "./edit.js";
 import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
-import { iconNames, iconSvg, lucideIcon } from "../../src/icons.js";
+import { iconSvg, lucideIcon } from "../../src/icons.js";
 import {
   MARK,
   blocks,
@@ -1000,6 +1003,8 @@ function openCompletion(manual: boolean) {
 function refilter() {
   if (!completion) return;
   const { result } = completion;
+  // Icon keywords arrive later: then propose again, with them.
+  if (result.items[0]?.icon) loadIconTags(() => completion && openCompletion(completion.manual));
   let shown = filter(result.items, result.query);
   const search = completeSearch.value.trim();
   if (search) shown = filter(shown, search);
@@ -1043,8 +1048,8 @@ function renderCompletion() {
         .map(
           (c, i) =>
             `<li role="option" id="complete-${i}" data-i="${i}" aria-selected="${i === index}" class="kind-${c.kind}">` +
-            `<span class="badge" title="${c.kind}">${KIND_BADGE[c.kind]}</span>` +
-            `<span class="label">${markMatch(c.label, query)}</span><span class="detail">${escapeHtml(c.detail)}</span></li>`,
+            (c.icon ? `<span class="badge icon">${iconPreview(c.icon, 14)}</span>` : `<span class="badge" title="${c.kind}">${KIND_BADGE[c.kind]}</span>`) +
+            `<span class="label">${markMatch(c.label, query)}</span><span class="detail">${escapeHtml(keywordNote(c, query) ?? c.detail)}</span></li>`,
         )
         .join("")
     : `<li class="empty">No matching suggestions</li>`;
@@ -1052,11 +1057,25 @@ function renderCompletion() {
   const sel = shown[index];
   completeDoc.hidden = !sel;
   if (sel) {
-    completeDoc.innerHTML = `<div class="doc-head"><code>${escapeHtml(sel.label)}</code> <span class="muted">${sel.kind}</span></div><div>${escapeHtml(sel.detail)}</div>${sel.doc ? `<pre>${escapeHtml(sel.doc)}</pre>` : ""}`;
+    completeDoc.innerHTML = `<div class="doc-head"><code>${escapeHtml(sel.label)}</code> <span class="muted">${sel.kind}</span></div>${
+      sel.icon ? `<div class="doc-icon">${iconPreview(sel.icon, 48)}</div>` : ""
+    }<div>${escapeHtml(sel.detail)}</div>${sel.keywords ? `<div class="muted">${escapeHtml(sel.keywords.join(", "))}</div>` : ""}${sel.doc ? `<pre>${escapeHtml(sel.doc)}</pre>` : ""}`;
   }
   completeBox.hidden = false;
   placeCompletion();
   completeList.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+}
+
+/** A Lucide icon as a standalone `size`px SVG (empty for an unknown name). */
+function iconPreview(name: string, size: number): string {
+  const glyph = lucideIcon(name);
+  return glyph ? iconSvg(glyph, 0, 0, size, "currentColor") : "";
+}
+
+/** For an icon found by one of its keywords: that keyword, quoted. */
+function keywordNote(c: Completion, query: string): string | null {
+  const k = matchedKeyword(c, query);
+  return k ? `“${k}”` : null;
 }
 
 /** Below the line where the completed word starts, or above it when there is no room. */
@@ -1286,6 +1305,10 @@ function addEdgeHitAreas() {
  */
 function pickTarget(target: EventTarget | null, x: number, y: number): Element | null {
   const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
+  // A row of a compact sequence: the row itself (its node is the closest [data-id] around it).
+  // An icon drawn over a row (it is not inside the row's group) counts as a click on the row.
+  const row = target instanceof Element ? (target.closest("[data-label]") ?? (el?.hasAttribute("data-id") ? document.elementsFromPoint(x, y).find((e) => e.matches("[data-label] > rect") && el.contains(e))?.parentElement : null)) : null;
+  if (row && el?.contains(row)) return row;
   if (!el || !(target as Element).classList.contains("am-hit")) return el;
   const ends = new Set([el.getAttribute("data-from"), el.getAttribute("data-to")]);
   const node = document
@@ -1307,7 +1330,10 @@ function revealInSource(target: EventTarget | null) {
     if (e) range = [e.start, e.end];
   } else {
     const n = map.nodes.find((x) => x.id === el.getAttribute("data-id"));
-    if (n) range = [n.idStart, n.idEnd];
+    const row = (target as Element).closest("[data-label]");
+    const label = n && row && el.contains(row) ? n.labels[Number(row.getAttribute("data-label"))] : undefined;
+    if (label) range = [label.start, label.end];
+    else if (n) range = [n.idStart, n.idEnd];
   }
   if (!range) return;
   selectInSource(range[0], range[1]);
@@ -1321,28 +1347,35 @@ const ctxId = $("ctx-id");
 const panelPreview = $("panel-preview");
 
 /** The element the menu belongs to: a node (by id) or an edge (by index in the model). */
-type CtxTarget = { kind: "node"; id: string } | { kind: "edge"; index: number };
+/** A node (`label`: one row of its compact sequence, by label index) or an edge. */
+type CtxTarget = { kind: "node"; id: string; label?: number } | { kind: "edge"; index: number };
 let ctx: CtxTarget | null = null;
 let ctxPanel: "label" | "move" | "style" | null = null;
 /** The Move panel's mode, and the first corner picked in Resize mode. */
 let moveMode: "move" | "resize" = "move";
 let resizeCorner: [number, number] | null = null;
+/** Empty rows / columns added around the matrix with "+" (shown only, until something moves there). */
+let movePad: GridPad = { top: 0, left: 0, bottom: 0, right: 0 };
+const NO_PAD: GridPad = { top: 0, left: 0, bottom: 0, right: 0 };
 /** Set while the menu writes to the editor (no autocompletion for those inputs). */
 let menuEditing = false;
 
-const ctxSelector = (t: CtxTarget) => (t.kind === "node" ? `[data-id="${CSS.escape(t.id)}"]` : `[data-edge="${t.index}"]`);
+const ctxSelector = (t: CtxTarget) =>
+  t.kind === "edge" ? `[data-edge="${t.index}"]` : `[data-id="${CSS.escape(t.id)}"]${t.label === undefined ? "" : ` [data-label="${t.label}"]`}`;
 
 function openContext(target: EventTarget | null) {
   const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
   if (!el || !preview.contains(el)) return closeContext();
+  const row = (target as Element).closest("[data-label]");
   const t: CtxTarget = el.hasAttribute("data-edge")
     ? { kind: "edge", index: Number(el.getAttribute("data-edge")) }
-    : { kind: "node", id: el.getAttribute("data-id")! };
+    : { kind: "node", id: el.getAttribute("data-id")!, ...(row && el.contains(row) ? { label: Number(row.getAttribute("data-label")) } : {}) };
   const same = ctx && ctx.kind === t.kind && ctxSelector(ctx) === ctxSelector(t);
   ctx = t;
   if (!same) {
     ctxPanel = null;
     resizeCorner = null;
+    movePad = { ...NO_PAD };
   }
   refreshContext();
 }
@@ -1361,10 +1394,13 @@ function ctxInfo() {
   if (ctx.kind === "node") {
     const id = ctx.id;
     const node = map.nodes.find((n) => n.id === id);
-    return node ? { map, node, edge: null } : null;
+    if (!node) return null;
+    const i = ctx.label;
+    const part = i === undefined ? undefined : node.labels[i];
+    return { map, node, edge: null, part: part ? { ...part, index: i!, last: i === node.labels.length - 1, attrs: node.labelAttrs[i!] ?? [] } : null };
   }
   const edge = map.edges[ctx.index];
-  return edge ? { map, node: null, edge } : null;
+  return edge ? { map, node: null, edge, part: null } : null;
 }
 
 /** After a render or an edit: update the bar (or close it when its element is gone). */
@@ -1378,7 +1414,7 @@ function refreshContext() {
   }
   const { node, edge, map } = info;
   const template = node && doc().slice(node.idStart, node.idEnd) !== node.id;
-  ctxId.textContent = node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
+  ctxId.textContent = info.part ? `${node!.id} · row ${info.part.index + 1}` : node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
   ctxId.title = template ? "Declared in a template: edits change every instance" : "";
   const where = node ? layoutOf(map, node) : null;
   for (const b of ctxBar.querySelectorAll<HTMLButtonElement>("button")) {
@@ -1518,19 +1554,25 @@ const ICON_POSITIONS: [string, string][] = [
   ["center", "inside: center"],
 ];
 
-/** `<datalist>` of all Lucide icon names, created on first use. */
-function iconDatalist() {
-  if (document.getElementById("icon-names")) return;
-  const list = Object.assign(document.createElement("datalist"), { id: "icon-names" });
-  list.append(...iconNames().map((n) => Object.assign(document.createElement("option"), { value: n })));
-  document.body.append(list);
+/** Most icons the picker lists at once. */
+const PICKER_MAX = 80;
+
+/** Icons matching every word of `query`, by name or keyword (best first). */
+function searchIcons(query: string): Completion[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  let found = filter(iconItems(), words[0]!);
+  for (const w of words.slice(1)) {
+    const also = new Set(filter(found, w));
+    found = found.filter((c) => also.has(c));
+  }
+  return found;
 }
 
 const unquote = (v: string) => v.replace(/^"([\s\S]*)"$/, "$1");
 
 /** Style panel rows for a node's icon, picture and their position. */
 function mediaRows(value: (key: string) => string): string {
-  iconDatalist();
   const icon = value("icon");
   const image = unquote(value("image"));
   const pos = value("icon-position");
@@ -1541,9 +1583,10 @@ function mediaRows(value: (key: string) => string): string {
     <div class="ctx-row">
       <span class="ctx-label">Icon</span>
       <span class="ctx-thumb">${glyph ? iconSvg(glyph, 0, 0, 20, "currentColor") : ""}</span>
-      <input class="ctx-input mono" data-key="icon" type="text" list="icon-names" spellcheck="false" autocomplete="off" placeholder="Lucide name, e.g. database" value="${escapeHtml(icon)}" aria-label="Icon name" />
+      <input class="ctx-input mono" data-key="icon" type="text" spellcheck="false" autocomplete="off" placeholder="Search: name or keyword, e.g. cloud" value="${escapeHtml(icon)}" aria-label="Icon name" role="combobox" aria-autocomplete="list" aria-controls="icon-picker" aria-expanded="false" />
       ${clear("icon", !!icon)}
     </div>
+    <ul class="icon-picker" id="icon-picker" role="listbox" hidden></ul>
     <div class="ctx-row">
       <span class="ctx-label">Picture</span>
       <span class="ctx-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" />` : ""}</span>
@@ -1567,34 +1610,90 @@ function setNodeAttr(id: string, key: string, value: string | null): boolean {
   return applySourceEdits(setAttr(doc(), { from: n.idEnd, end: n.end, attrs: n.attrs }, key, value));
 }
 
-function wireMediaRows(id: string) {
+/** Set (or with null remove) an attribute in the own block of label `index` of node `id` (a compact sequence row). */
+function setLabelAttr(id: string, index: number, key: string, value: string | null): boolean {
+  const n = currentMap()?.nodes.find((x) => x.id === id);
+  const l = n?.labels[index];
+  if (!n || !l) return false;
+  const decl = l.block ? { from: l.end, end: l.block.close + 1, attrs: n.labelAttrs[index] ?? [] } : { from: l.end, end: l.end, attrs: [] };
+  return applySourceEdits(setAttr(doc(), decl, key, value));
+}
+
+function wireMediaRows(id: string, set: (key: string, value: string | null) => boolean) {
   const icon = ctxPop.querySelector<HTMLInputElement>('[data-key="icon"]')!;
-  const applyIcon = () => {
-    const v = icon.value.trim();
+  const picker = ctxPop.querySelector<HTMLUListElement>(".icon-picker")!;
+  let found: Completion[] = [];
+  let index = -1;
+  const applyIcon = (name?: string) => {
+    const v = (name ?? icon.value).trim();
     if (v && !lucideIcon(v)) return toast(`No Lucide icon is called "${v}"`, "error");
-    setNodeAttr(id, "icon", v || null);
+    set("icon", v || null);
   };
+  // Search as you type: matches by name, then by keyword (as on lucide.dev), with a preview.
+  const show = () => {
+    const query = icon.value.trim();
+    found = searchIcons(query);
+    index = Math.min(index, found.length - 1);
+    picker.hidden = !query;
+    icon.setAttribute("aria-expanded", String(!picker.hidden));
+    if (picker.hidden) return;
+    const last = query.split(/\s+/).pop()!;
+    picker.innerHTML = found.length
+      ? found
+          .slice(0, PICKER_MAX)
+          .map((c, i) => {
+            const k = matchedKeyword(c, last);
+            return `<li role="option" data-icon="${c.label}" aria-selected="${i === index}" title="${escapeHtml(c.label)}${c.keywords ? ` · ${escapeHtml(c.keywords.join(", "))}` : ""}">${iconPreview(c.label, 18)}<span class="name">${escapeHtml(c.label)}</span>${k ? `<span class="kw">${escapeHtml(k)}</span>` : ""}</li>`;
+          })
+          .join("") + (found.length > PICKER_MAX ? `<li class="more">${found.length - PICKER_MAX} more: type more to narrow down</li>` : "")
+      : `<li class="more">No icon found${iconKeywords("x") === null ? " (keywords not loaded)" : ""}</li>`;
+    picker.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  };
+  icon.addEventListener("input", () => {
+    index = -1;
+    show();
+  });
+  icon.addEventListener("focus", () => {
+    // Keywords arrive later: search again with them.
+    loadIconTags(() => icon.isConnected && show());
+    if (icon.value.trim() && !lucideIcon(icon.value.trim())) show();
+  });
+  icon.addEventListener("blur", () => setTimeout(() => (picker.hidden = true), 150));
   icon.addEventListener("keydown", (e) => {
+    const n = Math.min(found.length, PICKER_MAX);
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !picker.hidden && n) {
+      e.preventDefault();
+      index = e.key === "ArrowDown" ? (index + 1) % n : (index - 1 + n) % n;
+      return show();
+    }
+    if (e.key === "Escape" && !picker.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      picker.hidden = true;
+      return;
+    }
     if (e.key !== "Enter") return;
     e.preventDefault();
-    applyIcon();
+    // The highlighted icon, else the name as typed, else the best match.
+    const typed = icon.value.trim();
+    applyIcon(index >= 0 ? found[index]!.label : !typed || lucideIcon(typed) ? typed : found[0]?.label ?? typed);
   });
-  // Picking from the datalist fires a plain "input" (no key): apply when it is an exact name.
-  icon.addEventListener("input", (e) => {
-    if (!(e as InputEvent).inputType || (e as InputEvent).inputType === "insertReplacementText") {
-      if (lucideIcon(icon.value.trim())) applyIcon();
-    }
+  picker.addEventListener("pointerdown", (e) => {
+    const li = (e.target as Element).closest<HTMLElement>("[data-icon]");
+    if (!li) return;
+    e.preventDefault();
+    applyIcon(li.dataset.icon);
   });
   ctxPop.querySelector('[data-key="image-pick"]')!.addEventListener("click", () => {
     const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/*" });
-    input.addEventListener("change", () => input.files?.[0] && void setNodePicture(id, input.files[0]));
+    input.addEventListener("change", () => input.files?.[0] && void setNodePicture(id, input.files[0], set));
     input.click();
   });
   for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-clear]")) {
-    b.addEventListener("click", () => setNodeAttr(id, b.dataset.clear!, null));
+    b.addEventListener("click", () => set(b.dataset.clear!, null));
   }
   ctxPop.querySelector<HTMLSelectElement>('[data-key="icon-position"]')!.addEventListener("change", (e) => {
-    setNodeAttr(id, "icon-position", (e.target as HTMLSelectElement).value || null);
+    set("icon-position", (e.target as HTMLSelectElement).value || null);
   });
 }
 
@@ -1621,7 +1720,7 @@ async function pictureDataUri(file: File): Promise<string> {
 }
 
 /** Put a picture file into node `id` as `image: "data:…"`. */
-async function setNodePicture(id: string, file: File) {
+async function setNodePicture(id: string, file: File, set = (k: string, v: string | null) => setNodeAttr(id, k, v)) {
   if (!file.type.startsWith("image/")) return toast(`"${file.name}" is not a picture`, "error");
   let uri: string;
   try {
@@ -1629,7 +1728,7 @@ async function setNodePicture(id: string, file: File) {
   } catch (e) {
     return toast(`Cannot use "${file.name}": ${(e as Error).message}`, "error");
   }
-  if (setNodeAttr(id, "image", `"${uri}"`)) toast(`Picture set on "${id}" (${uri.length < 1024 ? "under 1" : Math.round(uri.length / 1024)} KB in the source)`);
+  if (set("image", `"${uri}"`)) toast(`Picture set on "${id}" (${uri.length < 1024 ? "under 1" : Math.round(uri.length / 1024)} KB in the source)`);
   else toast("Wait for the diagram to update, then try again", "error");
 }
 
@@ -1724,17 +1823,18 @@ function renderPanel() {
   const keepFocus = ctxPop.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
   ctxPop.hidden = false;
   ctxPop.dataset.panel = ctxPanel;
-  const { map, node, edge } = info;
+  const { map, node, edge, part } = info;
   const text = doc();
-  const name = node ? node.id : "edge";
+  const name = part ? `${node!.id} · row ${part.index + 1}` : node ? node.id : "edge";
   if (ctxPanel === "label") {
-    const after = node ? node.idEnd : edge!.after;
+    // A row of a compact sequence: its own string (always kept: empty writes `""`).
+    const after = part ? part.start : node ? node.idEnd : edge!.after;
     const cur = labelAt(text, after);
     // A node without a label string shows its id: start from that. Empty writes `""` (no text);
     // "Use id" removes the string again. Edges have no fallback: empty removes the label.
     const initial = cur ? cur.raw : node ? doc().slice(node.idStart, node.idEnd) : "";
     ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>${
-      node ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
+      node && !part ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
     }</div>
       <input class="ctx-input" data-key="label" type="text" spellcheck="false" autocomplete="off" placeholder="${node ? "(empty: no text)" : "(no label)"}" />
       <div class="ctx-foot">Markdown and <code>\\n</code> work · <kbd>Enter</kbd> apply · empty: ${node ? "no text" : "no label"}</div>`;
@@ -1771,6 +1871,13 @@ function renderPanel() {
       const a = attrs.find((x) => x.key === k && x.start >= from && x.end <= end);
       return a ? attrValue(text, a) : "";
     };
+    // A row's icon is in its label's block; the last label's is the node's own block.
+    const own = part && !part.last ? part : null;
+    const rowValue = (k: string) => {
+      if (!own) return value(k);
+      const a = own.attrs.find((x) => x.key === k);
+      return a ? attrValue(text, a) : "";
+    };
     const NAMES: Record<string, string> = {
       fill: "Fill",
       stroke: "Line",
@@ -1789,11 +1896,11 @@ function renderPanel() {
           </div>`;
         })
         .join("")}
-      ${node ? mediaRows(value) : ""}
+      ${node ? mediaRows(rowValue) : ""}
       <div class="ctx-foot">Writes <code>${keys.join(":</code>, <code>")}:</code>${node ? ", <code>icon:</code>, <code>image:</code>" : ""} into its block${
         node ? "<br>Tip: drop a picture file on a node, or paste one into the editor" : ""
       }</div>`;
-    if (node) wireMediaRows(node.id);
+    if (node) wireMediaRows(node.id, own ? (k, v) => setLabelAttr(node.id, own.index, k, v) : (k, v) => setNodeAttr(node.id, k, v));
     for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row[data-attr]")) {
       const key = row.dataset.attr!;
       const set = (v: string | null) => {
@@ -1835,18 +1942,27 @@ function renderPanel() {
     ctxPop.hidden = true;
     return;
   }
-  const grid = readGrid(text, where.layout);
-  const own = new Set(cellsOf(where.layout, node.id).map(([r, c]) => `${r},${c}`));
+  // The matrix with the rows / columns added by "+" (cells in padded coordinates).
+  const pad = movePad;
+  const grid = padGrid(readGrid(text, where.layout), pad);
+  const own = new Set(cellsOf(where.layout, node.id).map(([r, c]) => `${r + pad.top},${c + pad.left}`));
   const rows = grid.length;
   const cols = grid[0]!.length;
+  const added = (r: number, c: number) => r < pad.top || r >= rows - pad.bottom || c < pad.left || c >= cols - pad.right;
   const cell = (r: number, c: number) => {
-    const v = grid[r]?.[c];
-    const cls = v === undefined ? "add" : own.has(`${r},${c}`) ? "own" : v === "." ? "empty" : "taken";
-    const shown = v === undefined ? "+" : v;
-    return `<button type="button" class="ctx-cell ${cls}" data-r="${r}" data-c="${c}" title="${v === undefined ? "Grow the matrix" : escapeHtml(v)}">${escapeHtml(shown)}</button>`;
+    const v = grid[r]![c]!;
+    const cls = own.has(`${r},${c}`) ? "own" : v === "." ? `empty${added(r, c) ? " new" : ""}` : "taken";
+    return `<button type="button" class="ctx-cell ${cls}" data-r="${r}" data-c="${c}" style="grid-row: ${r + 2}; grid-column: ${c + 2}" title="${escapeHtml(v)}">${escapeHtml(v)}</button>`;
   };
-  let cells = "";
-  for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) cells += cell(r, c);
+  // "+" on each side adds an empty row / column there (nothing moves).
+  const plus = (side: keyof GridPad, area: string, title: string) =>
+    `<button type="button" class="ctx-add" data-pad="${side}" style="grid-area: ${area}" title="${title}" aria-label="${title}">+</button>`;
+  let cells =
+    plus("top", `1 / 2 / 2 / ${cols + 2}`, "Add a row above") +
+    plus("bottom", `${rows + 2} / 2 / ${rows + 3} / ${cols + 2}`, "Add a row below") +
+    plus("left", `2 / 1 / ${rows + 2} / 2`, "Add a column on the left") +
+    plus("right", `2 / ${cols + 2} / ${rows + 2} / ${cols + 3}`, "Add a column on the right");
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells += cell(r, c);
   const resize = moveMode === "resize";
   const hint = resizeCorner
     ? "Now click the opposite corner"
@@ -1860,7 +1976,7 @@ function renderPanel() {
         <button type="button" role="radio" data-mode="move" aria-checked="${!resize}">Move</button>
         <button type="button" role="radio" data-mode="resize" aria-checked="${resize}">Resize</button>
       </span><span class="muted">${cols}×${rows}</span></div>
-    <div class="ctx-grid" style="grid-template-columns: repeat(${cols + 1}, minmax(44px, 1fr))">${cells}</div>
+    <div class="ctx-grid" style="grid-template-columns: 18px repeat(${cols}, minmax(44px, 1fr)) 18px; grid-template-rows: 18px repeat(${rows}, auto) 18px">${cells}</div>
     <div class="ctx-foot" id="ctx-move-msg">${hint}</div>`;
   for (const m of ctxPop.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
     m.addEventListener("click", () => {
@@ -1871,6 +1987,17 @@ function renderPanel() {
     });
   }
   const gridEl = ctxPop.querySelector<HTMLElement>(".ctx-grid")!;
+  for (const b of gridEl.querySelectorAll<HTMLButtonElement>("[data-pad]")) {
+    b.addEventListener("click", () => {
+      const side = b.dataset.pad as keyof GridPad;
+      movePad = { ...movePad, [side]: movePad[side] + 1 };
+      // A corner picked in Resize mode keeps its cell when rows / columns come in before it.
+      if (resizeCorner && side === "top") resizeCorner = [resizeCorner[0] + 1, resizeCorner[1]];
+      if (resizeCorner && side === "left") resizeCorner = [resizeCorner[0], resizeCorner[1] + 1];
+      renderPanel();
+      placeContext();
+    });
+  }
   const at = (t: EventTarget | null): [number, number] | null => {
     const b = t instanceof Element ? t.closest<HTMLElement>(".ctx-cell") : null;
     return b ? [Number(b.dataset.r), Number(b.dataset.c)] : null;
@@ -1892,9 +2019,12 @@ function renderPanel() {
     if (!info?.node) return;
     const w = layoutOf(info.map, info.node)!;
     const g = readGrid(doc(), w.layout);
-    const out = op(g, cellsOf(w.layout, info.node.id), doc().slice(info.node.idStart, info.node.idEnd));
+    const p = movePad;
+    const cells = cellsOf(w.layout, info.node.id).map(([r, c]): [number, number] => [r + p.top, c + p.left]);
+    const out = op(padGrid(g, p), cells, doc().slice(info.node.idStart, info.node.idEnd));
     if (typeof out === "string") return fail(out);
-    applySourceEdits(writeGrid(doc(), w.layout, trimGrid(out, g.length, g[0]!.length)));
+    movePad = { ...NO_PAD };
+    applySourceEdits(writeGrid(doc(), w.layout, unpadGrid(out, p, g.length, g[0]!.length)));
   };
   if (resizeCorner) preview_(resizeCorner, resizeCorner);
   let drag: { from: [number, number]; to: [number, number] } | null = null;
@@ -1959,6 +2089,9 @@ window.addEventListener(
   "keydown",
   (e) => {
     if (e.key !== "Escape" || !ctx || completion) return;
+    // An open icon list closes first (its input handles that).
+    const picker = ctxPop.querySelector<HTMLElement>(".icon-picker");
+    if (picker && !picker.hidden && ctxPop.contains(document.activeElement)) return;
     e.stopImmediatePropagation();
     if (ctxPanel) {
       ctxPanel = null;

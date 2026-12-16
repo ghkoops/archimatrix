@@ -86,6 +86,75 @@ export function routeEdges(
   const out: RoutedEdge[] = [];
 
   type Job = { e: Edge; index: number; a: Box; b: Box; cands: Candidate[] | null; obstacles: Box[]; alone: { bends: number; cost: number } };
+  /** `route-x` / `route-y` of each edge that has one (style cascade). */
+  const routeRefs = new Map<Edge, { x: string[] | null; y: string[] | null }>();
+  for (const e of model.edges) {
+    const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs);
+    if (st.routeX || st.routeY) routeRefs.set(e, { x: st.routeX, y: st.routeY });
+  }
+  const edgeById = new Map(model.edges.filter((e) => e.id !== null).map((e) => [e.id!, e]));
+  /** Where an edge's vertical (x) / horizontal (y) part ran, once routed: its own route-x/-y, else its middle such segment. */
+  const ranAt = new Map<Edge, { x: number | null; y: number | null }>();
+  /**
+   * The coordinate a route reference stands for; undefined while it names an edge not routed yet,
+   * null when it can't be resolved (unknown ids: reported by the model).
+   */
+  const routeCoord = (ref: string[], axis: "x" | "y", follower: Edge): number | null | undefined => {
+    const [id, second] = ref;
+    const box = boxes.get(id!);
+    if (second !== undefined) {
+      if (!box) return null;
+      const other = boxes.get(second);
+      if (other) return gapCenter(box, other)[axis];
+      if (second === "top") return box.y;
+      if (second === "bottom") return bottom(box);
+      if (second === "left") return box.x;
+      if (second === "right") return right(box);
+      return axis === "x" ? box.x + box.w / 2 : box.y + box.h / 2;
+    }
+    if (box) return axis === "x" ? box.x + box.w / 2 : box.y + box.h / 2;
+    const other = edgeById.get(id!);
+    if (!other) return null;
+    const at = ranAt.get(other);
+    if (!at) return routeRefs.has(other) || jobs.some((j) => j.e === other) ? undefined : null;
+    if (at[axis] !== null) return at[axis];
+    return branchOff(other, axis, follower);
+  };
+  /** Routed path of each edge (before clipping). */
+  const pathOf = new Map<Edge, Point[]>();
+  /**
+   * A straight edge (no part along `axis`) followed by another: where the follower leaves it.
+   * Sharing an end, at the gap line nearest that end (a fan branches off right away); else (or
+   * with no gap line along it) at the middle of its longest segment.
+   */
+  const branchOff = (target: Edge, axis: "x" | "y", follower: Edge): number | null => {
+    const pts = pathOf.get(target);
+    if (!pts?.length) return null;
+    const segs = segments(pts);
+    const len = (s: Seg) => Math.hypot(s[1].x - s[0].x, s[1].y - s[0].y);
+    const longest = segs.reduce<Seg | null>((m, x) => (!m || len(x) > len(m) ? x : m), null);
+    if (!longest) return null;
+    const lo = Math.min(longest[0][axis], longest[1][axis]);
+    const hi = Math.max(longest[0][axis], longest[1][axis]);
+    const shared = [
+      [target.from.id, pts[0]!],
+      [target.to.id, pts[pts.length - 1]!],
+    ].find(([id]) => id === follower.from.id || id === follower.to.id)?.[1] as Point | undefined;
+    if (shared) {
+      const near = (axis === "x" ? lanes.x : lanes.y).filter((v) => v > lo + 1 && v < hi - 1).sort((u, v) => Math.abs(u - shared[axis]) - Math.abs(v - shared[axis]))[0];
+      if (near !== undefined) return near;
+    }
+    return (lo + hi) / 2;
+  };
+  /** Coordinate of the segments along `axis` (x: vertical ones), the middle one preferred; null if none. */
+  const runOf = (pts: Point[], axis: "x" | "y"): number | null => {
+    const along = segments(pts).filter(([p, q]) => (axis === "x" ? Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) > 0.5 : Math.abs(p.y - q.y) < 0.5 && Math.abs(p.x - q.x) > 0.5));
+    const inner = along.length > 2 ? along.slice(1, -1) : along;
+    const s = inner[Math.floor((inner.length - 1) / 2)];
+    return s ? s[0][axis] : null;
+  };
+  /** Segments of each routed edge (to let edges on a shared route line overlap). */
+  const segsOf = new Map<Edge, Seg[]>();
   const jobs: Job[] = [];
   model.edges.forEach((e, index) => {
     const a = symbolOf(e, e.from.id) ?? boxes.get(e.from.id);
@@ -115,6 +184,24 @@ export function routeEdges(
     jobs.push({ e, index, a, b, cands, obstacles, alone });
   });
   jobs.sort((x, y) => x.alone.bends - y.alone.bends || x.alone.cost - y.alone.cost || x.index - y.index);
+  // An edge following another edge's route goes after it.
+  const follows = (j: Job) => {
+    const r = routeRefs.get(j.e);
+    return [r?.x, r?.y].flatMap((ref) => (ref && ref.length === 1 && !boxes.has(ref[0]!) ? [edgeById.get(ref[0]!)] : [])).filter((x): x is Edge => !!x);
+  };
+  for (let pass = 0; pass < jobs.length; pass++) {
+    let moved = false;
+    for (let i = 0; i < jobs.length; i++) {
+      const later = follows(jobs[i]!).map((t) => jobs.findIndex((j) => j.e === t)).filter((k) => k > i);
+      if (later.length) {
+        const [j] = jobs.splice(i, 1);
+        jobs.splice(Math.max(...later), 0, j!);
+        moved = true;
+        i--;
+      }
+    }
+    if (!moved) break;
+  }
 
   // State diagrams: `a -> b` and `b -> a` (without ports) run side by side on one path.
   const pairUp = model.type === "fmc-state";
@@ -160,15 +247,52 @@ export function routeEdges(
     } else if (!cands) {
       points = parentChild(a, b, ancestors(e.to.id).has(e.from.id), e.from, e.to);
     } else {
-      points = cands.length
-        ? best(cands, obstacles, placed, markers, headers).points
+      let pool = cands;
+      let others = placed;
+      const ref = routeRefs.get(e);
+      const want = { x: ref?.x ? routeCoord(ref.x, "x", e) : null, y: ref?.y ? routeCoord(ref.y, "y", e) : null };
+      if (want.x != null || want.y != null) {
+        // Only paths with a vertical part at x / a horizontal part at y; the lines through
+        // them are added to the gap lanes. When no path has one, routing is as usual.
+        const l: Lanes = { x: want.x != null ? [...lanes.x, want.x] : lanes.x, y: want.y != null ? [...lanes.y, want.y] : lanes.y };
+        const pa = port(e.from.id, a, e.from.offset);
+        const pb = port(e.to.id, b, e.to.offset);
+        const all = [
+          ...candidates(pa, pb, sideOf(e, "from"), sideOf(e, "to"), l),
+          ...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", l),
+          ...detours(pa, pb, sideOf(e, "from"), sideOf(e, "to"), l, { x: want.x ?? null, y: want.y ?? null }),
+        ];
+        const runs = (pts: Point[], axis: "x" | "y", v: number) =>
+          segments(pts).some(([p, q]) => Math.abs(p[axis] - v) < 0.5 && Math.abs(q[axis] - v) < 0.5 && Math.hypot(q.x - p.x, q.y - p.y) > 0.5);
+        const ok = all.filter((c) => (want.x == null || runs(c.points, "x", want.x)) && (want.y == null || runs(c.points, "y", want.y)));
+        if (ok.length) {
+          pool = ok;
+          // Edges sharing an end and the same route line run on top of each other there (a fan).
+          const mates = new Set(
+            [...segsOf].filter(([o]) => {
+              const at = ranAt.get(o);
+              const shareEnd = [o.from.id, o.to.id].some((id) => id === e.from.id || id === e.to.id);
+              return shareEnd && at && ((want.x != null && at.x !== null && Math.abs(at.x - want.x) < 0.5) || (want.y != null && at.y !== null && Math.abs(at.y - want.y) < 0.5));
+            }).flatMap(([, segs]) => segs),
+          );
+          if (mates.size) others = placed.filter((s) => !mates.has(s));
+        }
+      }
+      points = pool.length
+        ? best(pool, obstacles, others, markers, headers).points
         : [port(e.from.id, a, e.from.offset)(sideOf(e, "from") ?? "bottom"), port(e.to.id, b, e.to.offset)(sideOf(e, "to") ?? "top")];
+      if (want.x != null || want.y != null) ranAt.set(e, { x: want.x ?? null, y: want.y ?? null });
     }
 
     points = simplify(points);
     raw.set(e, points);
+    pathOf.set(e, points);
     points = clip(e, a, b, points);
-    placed.push(...segments(points));
+    const segs = segments(points);
+    placed.push(...segs);
+    segsOf.set(e, segs);
+    const fixedAt = ranAt.get(e);
+    ranAt.set(e, { x: fixedAt?.x ?? runOf(points, "x"), y: fixedAt?.y ?? runOf(points, "y") });
     // Borders crossed by the path: every box except the two endpoints.
     const borders = [...boxes].filter(([id]) => id !== e.from.id && id !== e.to.id && !lane(id)).map(([, box]) => box);
     const all = stretchesOf(points, borders);
@@ -253,13 +377,18 @@ function detours(
   sa: Side | null,
   sb: Side | null,
   lanes: Lanes,
+  /** Lines always tried (`route-x` / `route-y`), however far from the ports. */
+  force: { x: number | null; y: number | null } = { x: null, y: null },
 ): Candidate[] {
   const out: Candidate[] = [];
-  const near = (values: number[], from: number, dirSign: number) =>
-    values
+  const near = (values: number[], from: number, dirSign: number) => {
+    const list = values
       .filter((v) => (v - from) * dirSign > 1)
       .sort((u, v) => Math.abs(u - from) - Math.abs(v - from))
       .slice(0, 3);
+    const f = values === lanes.x ? force.x : force.y;
+    return f !== null && (f - from) * dirSign > 1 && !list.includes(f) ? [...list, f] : list;
+  };
   for (const fromSide of sa ? [sa] : SIDES) {
     for (const toSide of sb ? [sb] : SIDES) {
       const p1 = portA(fromSide);

@@ -1,4 +1,5 @@
 import { buildModel, parse } from "../../src/index.js";
+import { labelParts } from "./edit.js";
 import { layoutScope } from "../../src/model.js";
 import type { Attr } from "../../src/syntax/ast.js";
 
@@ -19,6 +20,10 @@ export interface SourceMap {
     attrs: SourceAttr[];
     /** Declared inside an arc chain (`[t "T"]`, `(p)`). */
     inline: boolean;
+    /** Compact sequences: each label string and its own `{ … }` block (null: none, or the node's own). */
+    labels: { start: number; end: number; raw: string; block: { open: number; close: number } | null }[];
+    /** Attributes in each label's own block, by label index. */
+    labelAttrs: SourceAttr[][];
   }[];
   edges: {
     start: number;
@@ -71,6 +76,8 @@ export function describe(text: string): { stats: { type: string; nodes: number; 
           kind: n.kind,
           attrs: n.attrs.map(attrRange),
           inline: /[[(]/.test(text[n.loc.start.offset] ?? ""),
+          labels: n.sequence ? labelParts(text, n.idLoc.end.offset, n.loc.end.offset - (/[[(]/.test(text[n.loc.start.offset] ?? "") ? 1 : 0)) : [],
+          labelAttrs: (n.labelAttrs ?? []).map((as) => (as ?? []).map(attrRange)),
         })),
         edges: model.edges.map((e) => ({
           start: e.loc.start.offset,

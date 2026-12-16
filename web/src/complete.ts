@@ -5,6 +5,7 @@
  */
 
 import { iconNames } from "../../src/icons.js";
+import { iconKeywords, loadIconTags } from "./icontags.js";
 
 export type CompletionKind = "keyword" | "node" | "flag" | "operator" | "id" | "attribute" | "value" | "type" | "template" | "class" | "field" | "snippet";
 
@@ -18,6 +19,10 @@ export interface Completion {
   detail: string;
   /** Longer explanation (syntax, example), shown for the selected proposal. */
   doc?: string;
+  /** Lucide icon to show as its preview. */
+  icon?: string;
+  /** More words it is found by (Lucide icon keywords). */
+  keywords?: string[];
 }
 
 export interface CompletionResult {
@@ -225,6 +230,8 @@ const ATTRS: Record<string, AttrInfo> = {
   "icon-color": { detail: "icon line color (default: the node's stroke)", on: ICON_NODES, example: "icon-color: #0969da", values: colorValues() },
   responder: { detail: "request/response channel toward this agent", on: ["channel"], ids: "agent", example: "responder: server" },
   "r-marker": { detail: "side of the R▶ marker", on: ["edge", "channel"], example: "r-marker: top", values: SIDES.map((s) => [s, ""]) },
+  "route-y": { detail: "where the horizontal part runs: <node> <node> (gap), <node> top|bottom|middle, or an edge", on: ["edge"], ids: "ref", example: "route-y: a b" },
+  "route-x": { detail: "where the vertical part runs: <node> <node> (gap), <node> left|right|center, or an edge", on: ["edge"], ids: "ref", example: "route-x: a b" },
   "channel-at": {
     detail: "where the channel circle / label sits",
     on: ["edge"],
@@ -535,7 +542,7 @@ function attrKeys(target: string, s: Scan): Completion[] {
 function attrValues(key: string, s: Scan): Completion[] {
   const a = ATTRS[key];
   if (!a) return [];
-  const items: Completion[] = (a.values ?? []).map(([v, d]) => ({ label: v, insert: v, kind: "value" as const, detail: d || key }));
+  const items: Completion[] = key === "icon" ? iconItems() : (a.values ?? []).map(([v, d]) => ({ label: v, insert: v, kind: "value" as const, detail: d || key }));
   if (a.ids) {
     for (const n of nodeIds(s)) {
       if (a.ids === "agent" && n.kind !== "agent") continue;
@@ -746,18 +753,38 @@ function valueAt(key: string, value: string, s: Scan, before: string, lineStart:
  * Rank proposals for `query`: label prefix first, then words in the label, then letters in
  * order (fuzzy), then a match in the description. Empty query: all, in their order.
  */
+/** Every Lucide icon as a value proposal, with its keywords once loaded (see icontags.ts). */
+export function iconItems(): Completion[] {
+  loadIconTags();
+  return iconNames().map((n) => {
+    const keywords = iconKeywords(n);
+    return { label: n, insert: n, kind: "value" as const, detail: "Lucide icon", icon: n, ...(keywords?.length ? { keywords } : {}) };
+  });
+}
+
+/** The keyword of `item` that `query` matches best (shown beside icons found by a keyword). */
+export function matchedKeyword(item: Completion, query: string): string | null {
+  const q = query.toLowerCase().trim();
+  if (!q || !item.keywords || item.label.toLowerCase().includes(q)) return null;
+  return item.keywords.find((k) => k === q) ?? item.keywords.find((k) => k.startsWith(q)) ?? item.keywords.find((k) => k.includes(q)) ?? null;
+}
+
 export function filter(items: Completion[], query: string): Completion[] {
   const q = query.toLowerCase();
   if (!q) return items;
   const scored: [number, number, Completion][] = [];
   items.forEach((item, i) => {
     const label = item.label.toLowerCase();
+    const kw = item.keywords;
     let score = 0;
     if (label === q) score = 100;
     else if (label.startsWith(q)) score = 80;
     else if (label.split(/[-_.]/).some((w) => w.startsWith(q))) score = 60;
     else if (label.includes(q)) score = 50;
+    else if (kw?.includes(q)) score = 45;
+    else if (kw?.some((k) => k.split(/[\s-]/).some((w) => w.startsWith(q)))) score = 40;
     else if (subsequence(q, label)) score = 30;
+    else if (kw?.some((k) => k.includes(q))) score = 15;
     else if (`${item.detail} ${item.doc ?? ""}`.toLowerCase().includes(q)) score = 10;
     if (score) scored.push([score, i, item]);
   });
