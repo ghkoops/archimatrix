@@ -16,6 +16,7 @@ import {
   setAttr,
   setLabel,
   stripTrailing,
+  subtree,
   trimGrid,
   writeGrid,
   type Edit,
@@ -1251,6 +1252,7 @@ function runAction(act: string) {
       return selectInSource(cells[0]!.start, cells[0]!.end);
     }
     case "duplicate": {
+      if (node?.inline) return toast(`"${node.id}" is declared inside an arc chain: copy it there`, "error");
       const dup = node && duplicateNode(text, map, node.id);
       if (!dup || !applySourceEdits(dup.edits)) return;
       toast(`Duplicated "${node!.id}" as "${dup.id}"`);
@@ -1260,6 +1262,13 @@ function runAction(act: string) {
     }
     case "delete": {
       const name = node ? `"${node.id}"` : edge!.partition ? "the partition" : "the edge";
+      // A chain line holds other arcs (and nodes) too: deleting its lines would take them along.
+      const ids = node ? subtree(map, node.id) : new Set<string>();
+      const inChain = node ? node.inline || map.edges.some((e) => e.chain && (ids.has(e.from) || ids.has(e.to))) : edge!.chain;
+      if (inChain) {
+        selectInSource(node ? node.start : edge!.start, node ? node.end : edge!.end);
+        return toast(`${node ? `"${node.id}" is part of` : "This arc is part of"} an arc chain: edit the chain in the source`, "error");
+      }
       if (!applySourceEdits(node ? deleteNode(text, map, node.id) : deleteEdge(text, edge!))) return;
       closeContext();
       toast(`Deleted ${name} (Ctrl+Z restores it)`);

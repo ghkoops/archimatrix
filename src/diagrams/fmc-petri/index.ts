@@ -1,7 +1,7 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, type Model, type ModelNode } from "../../model.js";
 import type { Box } from "../../layout/grid.js";
-import { DEFAULTS, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceRows } from "../../layout/grid.js";
+import { DEFAULTS, PETRI, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceRows } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
 import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
@@ -47,6 +47,11 @@ export const fmcPetri: DiagramType = {
       }
       if (node.sequence && (node.kind !== "transition" || node.children.length)) {
         out.push(error(`Only transitions (without a subnet) take several labels (a compact sequence)`, node.loc));
+      } else if (node.sequence) {
+        // Places sit between two transitions of the sequence.
+        const items = node.sequence;
+        const between = items.every((x, i) => typeof x === "string" || (typeof items[i - 1] === "string" && typeof items[i + 1] === "string"));
+        if (!between) out.push(error(`A place in a compact sequence goes between two labels ("T1" () "T2")`, node.loc));
       }
       if (node.kind === "nop" && node.children.length) out.push(error(`A NOP cannot contain other nodes ("${node.id}")`, node.loc));
       for (const a of node.attrs) {
@@ -170,25 +175,47 @@ export const fmcPetri: DiagramType = {
       return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
     }
 
-    // Transition; several labels: a compact sequence of transitions directly on top of each other.
-    parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s)}/>`);
+    // Transition; several labels: a compact sequence of transitions directly on top of each other,
+    // or with a place between two of them (`"T1" () "T2"`): then each run of transitions is a box.
     if (node.sequence) {
       const rows = sequenceRows(node.sequence, box.w - DEFAULTS.labelPadX * 2, s, ctx.measure);
       const total = rows.reduce((a, r) => a + r.h, 0);
       const k = box.h / (total || 1);
+      const cx = box.x + box.w / 2;
+      const boxes: string[] = [];
+      const content: string[] = [];
       let y = box.y;
+      let runStart = box.y;
       rows.forEach((row, i) => {
         const h = row.h * k;
-        if (i > 0) parts.push(`<line${attrs({ x1: box.x, y1: y, x2: box.x + box.w, y2: y, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`);
-        const cx = box.x + box.w / 2;
-        if (row.dots) {
-          parts.push([-1, 0, 1].map((d) => `<circle${attrs({ cx, cy: y + h / 2 + d * 3.5, r: 1.2, fill: s.stroke })}/>`).join(""));
+        if (row.place) {
+          boxes.push(`<rect${attrs({ x: box.x, y: runStart, width: box.w, height: y - runStart })}${shapeAttrs(s)}/>`);
+          const r = PETRI.place / 2;
+          const cy = y + h / 2;
+          // Arc from the transition above to the place, and from the place to the transition below.
+          for (const [from, tip] of [
+            [y, cy - r],
+            [cy + r, y + h],
+          ] as const) {
+            const a = { x: cx, y: from };
+            const b = { x: cx, y: tip };
+            const line = shorten([a, b], "end");
+            content.push(`<line${attrs({ x1: a.x, y1: a.y, x2: line[1]!.x, y2: line[1]!.y, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`, arrowHead(a, b, s));
+          }
+          content.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs({ ...s, fill: "none" })}/>`);
+          if (row.place.marked) content.push(`<circle${attrs({ cx, cy, r: Math.max(2, r - s.strokeWidth / 2 - 2.2), fill: s.stroke })}/>`);
+          runStart = y + h;
         } else {
-          parts.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
+          if (y > runStart) content.push(`<line${attrs({ x1: box.x, y1: y, x2: box.x + box.w, y2: y, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`);
+          if (row.dots) content.push([-1, 0, 1].map((d) => `<circle${attrs({ cx, cy: y + h / 2 + d * 3.5, r: 1.2, fill: s.stroke })}/>`).join(""));
+          else content.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
         }
         y += h;
       });
+      boxes.push(`<rect${attrs({ x: box.x, y: runStart, width: box.w, height: box.y + box.h - runStart })}${shapeAttrs(s)}/>`);
+      parts.push(...boxes, ...content);
     } else {
+      parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s)}/>`);
       const t = centeredText(node, lines, s, box, ctx.measure);
       parts.push(textBlock(lines, t.x, t.y, s, "middle"));
     }

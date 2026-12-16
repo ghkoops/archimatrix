@@ -28,17 +28,18 @@ export interface Matrix {
 }
 
 /**
- * Turn a scope's `layout` block into placements. Without a layout block the
- * children are placed left to right in declaration order.
+ * Turn a scope's `layout` block into placements. Without a layout block the children are
+ * placed left to right in declaration order (with `column`: top to bottom).
  */
-export function resolveMatrix(scope: Scope, owner: string): { matrix: Matrix; diagnostics: Diagnostic[] } {
+export function resolveMatrix(scope: Scope, owner: string, column = false): { matrix: Matrix; diagnostics: Diagnostic[] } {
   const diagnostics: Diagnostic[] = [];
   const placements = new Map<string, Placement>();
   const layout = scope.layout;
 
   if (!layout) {
-    scope.children.forEach((c, i) => placements.set(c.id, { row: 0, col: i, rowSpan: 1, colSpan: 1, cells: null }));
-    return { matrix: { rows: scope.children.length ? 1 : 0, cols: scope.children.length, placements, ellipses: [] }, diagnostics };
+    const n = scope.children.length;
+    scope.children.forEach((c, i) => placements.set(c.id, { row: column ? i : 0, col: column ? 0 : i, rowSpan: 1, colSpan: 1, cells: null }));
+    return { matrix: { rows: column ? n : Math.min(n, 1), cols: column ? Math.min(n, 1) : n, placements, ellipses: [] }, diagnostics };
   }
 
   const rows = layout.rows.length;
@@ -88,9 +89,11 @@ export function resolveMatrix(scope: Scope, owner: string): { matrix: Matrix; di
   }
 
   for (const child of scope.children) {
-    if (!cells.has(child.id)) {
-      diagnostics.push(error(`"${child.id}" is missing from the layout of ${owner}`, child.idLoc));
-    }
+    if (cells.has(child.id)) continue;
+    if (child.anonymous) {
+      // Its range is the whole `( … )`.
+      diagnostics.push(error(`An anonymous place () can't go into the layout of ${owner}: give it an id, (p), and a cell, or leave the layout out`, child.loc));
+    } else diagnostics.push(error(`"${child.id}" is missing from the layout of ${owner}`, child.idLoc));
   }
 
   const idAt = (row: number, col: number) => layout.rows[row]?.cells[col]?.id ?? null;

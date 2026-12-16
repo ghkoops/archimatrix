@@ -105,23 +105,41 @@ function classify(ast: Diagram) {
   const edges = new Map<number, { op: string }>();
   const rows = new Set<number>();
   const trows = new Map<number, string[]>();
+  /** Lines with arc chains (several statements in one): spaced, but not aligned. */
+  const chains = new Set<number>();
+  /** Later lines of a chain written over several lines: indented one level more. */
+  const continued = new Set<number>();
+  const spans = (loc: { start: { line: number }; end: { line: number } }) => {
+    for (let l = loc.start.line + 1; l <= loc.end.line; l++) continued.add(l);
+  };
   const walk = (stmts: Statement[]) => {
     for (const s of stmts) {
       if (s.kind === "table") for (const r of s.rows) trows.set(r.loc.start.line, r.cells);
       else if (s.kind === "template") walk(s.body);
-      else if (s.kind === "node") {
+      else if (s.kind === "node" && s.inline) {
+        chains.add(s.loc.start.line);
+        walk(s.body);
+      } else if (s.kind === "node") {
         nodes.add(s.loc.start.line);
         walk(s.body);
-      } else if (s.kind === "edge") edges.set(s.loc.start.line, { op: s.op });
+      } else if (s.kind === "edge" && s.chain) {
+        chains.add(s.loc.start.line);
+        spans(s.loc);
+      }
+      else if (s.kind === "edge") edges.set(s.loc.start.line, { op: s.op });
       else if (s.kind === "layout") for (const r of s.rows) rows.add(r.loc.start.line);
     }
   };
   walk(ast.body);
-  return { nodes, edges, rows, trows };
+  for (const line of [...chains, ...continued]) {
+    nodes.delete(line);
+    edges.delete(line);
+  }
+  return { nodes, edges, rows, trows, continued, chains };
 }
 
 function formatLines(source: string, ast: Diagram): string {
-  const { nodes, edges, rows, trows } = classify(ast);
+  const { nodes, edges, rows, trows, continued, chains } = classify(ast);
   const lines: Line[] = [];
   let depth = 0;
 
@@ -136,14 +154,16 @@ function formatLines(source: string, ast: Diagram): string {
     const { code, comment } = splitComment(raw);
     const toks = tokens(code);
     const { opens, closes, leadingCloses } = braceDelta(code);
-    const d = Math.max(0, depth - leadingCloses);
+    // A chain's later lines sit one level deeper than its first.
+    const d = Math.max(0, depth - leadingCloses) + (continued.has(lineNo) ? 1 : 0);
     depth = Math.max(0, depth + opens - closes);
 
     if (!toks.length) {
       lines.push({ kind: comment ? "comment" : "blank", depth: d, fields: [], code: "", comment });
       return;
     }
-    const joined = toks.join(" ");
+    // On chain lines, `-r>` / `<r-` are written uppercase too (elsewhere splitEdge does that).
+    const joined = (chains.has(lineNo) || continued.has(lineNo) ? toks.map((t) => (t === "-r>" ? "-R>" : t === "<r-" ? "<R-" : t)) : toks).join(" ");
     // Only align single-statement lines that don't open a block.
     const single = opens === closes;
     if (rows.has(lineNo)) {

@@ -82,6 +82,12 @@ export interface NodeDecl {
   label: string | null;
   /** All label strings; several on a transition make a compact sequence (T1, T2, …). */
   labels: string[];
+  /** A compact sequence with places between its transitions (`"T1" () "T2"`): labels and places in order. */
+  sequence?: SequenceItem[];
+  /** Declared inside an arc chain (`[t "T"]`, `(p)`). */
+  inline?: true;
+  /** An anonymous place in an arc chain (`()`): its id is generated (`()1`) and can't be written. */
+  anonymous?: true;
   flags: NodeFlag[];
   /** Position of the human figure relative to the label (`human left`); null = default. */
   humanSide: Side | null;
@@ -92,6 +98,9 @@ export interface NodeDecl {
   loc: Range;
   idLoc: Range;
 }
+
+/** A transition's label in a compact sequence, or a place between two of them (`()`, `(marked)`). */
+export type SequenceItem = string | { place: true; marked: boolean };
 
 export type Side = "top" | "bottom" | "left" | "right";
 
@@ -130,6 +139,8 @@ export interface Edge {
   loc: Range;
   /** Set on the arcs the model generates for `partition` (index into `Model.partitions`). */
   partition?: number;
+  /** One of the arcs of an arc chain or list (`a -> b -> c`, `a, b -> c`). */
+  chain?: true;
 }
 
 /** `title` styles the diagram title (`style title { display: none }`). */

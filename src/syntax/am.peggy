@@ -8,7 +8,57 @@
 
 {{
   const KEYWORDS = new Set(["diagram", "agent", "storage", "layout", "sizing", "style", "template", "use", "titleblock"]);
+
+  /**
+   * An arc chain (`a -> b -> c`, `a, b -> t`, `(p) -> [t "T"]`) as plain statements: the nodes
+   * declared inline (in order), then one edge per hop and pair of list items. A label and a
+   * `#name` belong to their hop; `{ }` and classes after an inner hop to that hop, after the
+   * last one (of a chain of several hops) to every arc.
+   */
+  function chainStatements(first, hops, fail) {
+    const groups = [first, ...hops.map((h) => h.group)];
+    const nodes = groups.flatMap((g) => g.items.filter((i) => i.decl).map((i) => i.decl));
+    const last = hops[hops.length - 1];
+    const all = hops.length > 1 ? last : { classes: [], attrs: [] };
+    const edges = [];
+    hops.forEach((h, i) => {
+      const own = hops.length > 1 && h === last ? { classes: [], attrs: [] } : h;
+      const classes = [...all.classes, ...own.classes];
+      const from = groups[i];
+      if (h.name && from.items.length * h.group.items.length > 1) fail(`A list makes several arcs, so they can't share the name "${h.name.id}"`);
+      for (const a of from.items)
+        for (const b of h.group.items)
+          edges.push({
+            kind: "edge", from: a.endpoint, op: h.op, to: b.endpoint, label: h.label,
+            id: h.name ? h.name.id : null, idLoc: h.name ? h.name.loc : null,
+            classes: classes.map((c) => c.class), classLocs: classes.map((c) => c.loc),
+            attrs: [...all.attrs, ...own.attrs], loc: { ...h.loc, start: from.loc.start }, chain: true,
+          });
+    });
+    return [...nodes, ...edges];
+  }
+
+  /** A node declared inside an arc chain: `[t "T"]` (transition), `[n nop]`, `(p "P" marked)` (place). */
+  function inlineNode(nodeKind, id, parts, mods, body, loc) {
+    const labels = parts.filter((p) => typeof p === "string");
+    const flags = mods.filter((m) => m.flag);
+    const decl = {
+      kind: "node", nodeKind, id: id.id, idLoc: id.loc,
+      label: labels[0] ?? null, labels,
+      flags: flags.map((f) => f.flag), humanSide: null,
+      classes: mods.filter((m) => m.class).map((m) => m.class),
+      classLocs: mods.filter((m) => m.class).map((m) => m.loc),
+      body: body ?? [], loc, inline: true,
+    };
+    if (parts.length !== labels.length) decl.sequence = parts;
+    return { decl, endpoint: { id: id.id, side: null, offset: null, loc } };
+  }
 }}
+
+{
+  /** Anonymous places (`()` in a chain) get ids no source can write: `()1`, `()2`, … */
+  let anonymous = 0;
+}
 
 File
   = __ header:Header body:Statements __ {
@@ -24,7 +74,7 @@ TypeName "diagram type"
   = $([a-zA-Z] [a-zA-Z0-9_-]*)
 
 Statements
-  = items:(__ @Statement)* { return items; }
+  = items:(__ @Statement)* { return items.flat(); }
 
 Statement
   = TitleBlock
@@ -34,14 +84,18 @@ Statement
   / Sizing
   / Style
   / Node
+  / Chain
   / Edge
 
 // ---------------------------------------------------------------- nodes
 
 Node
-  = kind:NodeKind _ id:IdWithLoc labels:(_ @String)* mods:(S @(Flag / ClassRef))* body:(_ @Block)? {
+  = kind:NodeKind _ id:IdWithLoc parts:(_ @(String / SequencePlace))* mods:(S @(Flag / ClassRef))* body:(_ @Block)? {
       const flags = mods.filter((m) => m.flag);
+      const labels = parts.filter((p) => typeof p === "string");
+      const sequence = parts.length !== labels.length ? { sequence: parts } : {};
       return {
+        ...sequence,
         kind: "node", nodeKind: kind, id: id.id, idLoc: id.loc,
         label: labels[0] ?? null,
         labels,
@@ -63,7 +117,7 @@ Flag "flag (human, stacked, variant, reified, structure, marked, stack, return)"
   / f:$("stacked" / "variant" / "reified" / "structure" / "marked" / "stack" / "return") !IdChar { return { flag: f, side: null }; }
 
 Block
-  = "{" items:(__ @BlockItem)* __ "}" { return items; }
+  = "{" items:(__ @BlockItem)* __ "}" { return items.flat(); }
 
 BlockItem
   = Attr
@@ -75,6 +129,7 @@ BlockItem
   / Sizing
   / Style
   / Node
+  / Chain
   / Edge
 
 // A Markdown table, one `| a | b |` row per line; `}` closes it on its own line.
@@ -125,6 +180,56 @@ Edge
         attrs: attrs ?? [], loc: location(),
       };
     }
+
+// Arc chains: several arcs in one statement (`a -> t1 -> b`), lists (`a, b -> t`), and Petri
+// net nodes declared where they are used (`(p "P" marked) -> [t "T" { fill: red }]`).
+// A chain may break lines before or after an operator and after a `,` (comments allowed).
+// A plain one-line `a -> b` stays an Edge.
+Chain
+  = first:ChainGroup hops:(__ @ChainHop)+ &{
+      const special = (g) => g.items.length > 1 || g.items.some((i) => i.decl);
+      return hops.length > 1 || special(first) || hops.some((h) => special(h.group)) || hops.some((h) => h.group.loc.end.line > first.loc.start.line);
+    } {
+      return chainStatements(first, hops, error);
+    }
+
+ChainHop
+  = op:EdgeOp __ group:ChainGroup label:(_ @String)? name:(S "#" @IdWithLoc)? classes:(S @ClassRef)* attrs:(_ @AttrBlock)? {
+      return { op, group, label: label ?? null, name: name ?? null, classes, attrs: attrs ?? [], loc: location() };
+    }
+
+ChainGroup
+  = head:ChainItem tail:(_ "," __ @ChainItem)* { return { items: [head, ...tail], loc: location() }; }
+
+ChainItem
+  = InlineTransition
+  / InlinePlace
+  / endpoint:Endpoint { return { endpoint, decl: null }; }
+
+// [t "T"], [t "T1" () "T2"] (compact sequence), [n nop]: a transition (or NOP) declared here.
+InlineTransition
+  = "[" _ id:IdWithLoc parts:(_ @(String / SequencePlace))* nop:(S @"nop" !IdChar)? mods:(S @ClassRef)* body:(_ @Block)? _ "]" {
+      return inlineNode(nop ? "nop" : "transition", id, parts, mods, body, location());
+    }
+
+// (p), (p "P" marked { capacity: 2 }): a place declared here; (), ("P" marked): an anonymous one.
+InlinePlace
+  = "(" _ label:(@String _)? mods:(@(Flag / ClassRef) _)* body:(@Block _)? ")" {
+      const loc = location();
+      // The "id" is the empty spot after `(`: a label typed there makes `("label")`.
+      const at = { offset: loc.start.offset + 1, line: loc.start.line, column: loc.start.column + 1 };
+      const item = inlineNode("place", { id: `()${++anonymous}`, loc: { ...loc, start: at, end: at } }, label === null ? [] : [label], mods, body, loc);
+      item.decl.anonymous = true;
+      return item;
+    }
+  / "(" _ id:IdWithLoc label:(_ @String)? mods:(S @(Flag / ClassRef))* body:(_ @Block)? _ ")" {
+      return inlineNode("place", id, label === null ? [] : [label], mods, body, location());
+    }
+
+// A place between two transitions of a compact sequence: `()`, or `(marked)` with a token.
+SequencePlace "place in a compact sequence (() or (marked))"
+  = "(" _ marked:("marked" !IdChar)? _ ")" { return { place: true, marked: marked !== null }; }
+  / "(" _ Id { error("A place inside a compact sequence has no id (arcs can't reach it): write () or (marked)"); }
 
 // `.name` applies a style class (defined with `style .name { ... }`).
 ClassRef "class (.name)"

@@ -1,4 +1,4 @@
-import type { SizingProp } from "../syntax/ast.js";
+import type { SequenceItem, SizingProp } from "../syntax/ast.js";
 import { error, warning, type Diagnostic } from "../diagnostics.js";
 import { partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope } from "../model.js";
 import { resolveMatrix, type EllipsisDir, type Matrix } from "./matrix.js";
@@ -140,7 +140,7 @@ function portPoint(b: Box, side: "top" | "bottom" | "left" | "right", pct: numbe
 }
 
 /** Petri net places and NOPs. */
-export const PETRI = { place: 16, bigPlace: 26, nopW: 28, nopH: 8, seqPad: 5, dotsRow: 14, minTransition: 60 };
+export const PETRI = { place: 16, bigPlace: 26, nopW: 28, nopH: 8, seqPad: 5, dotsRow: 14, minTransition: 60, seqArc: 14 };
 
 /**
  * Small fixed-size nodes, centered in their cell, label beside them (right by default):
@@ -164,12 +164,17 @@ export function smallSize(n: ModelNode, s: Style): { w: number; h: number } {
 /** Angular nodes (corner radius 0): agents, transitions, NOPs, lanes. */
 export const isAngular = (n: ModelNode) => n.kind === "agent" || n.kind === "transition" || n.kind === "nop" || n.kind === "lane";
 
-/** Rows of a compact sequence (T1, T2, …): wrapped text and minimum height of each ("..." = a ⋮ row). */
-export function sequenceRows(labels: string[], width: number, s: Style, measure: MeasureText): { lines: RichLine[]; h: number; dots: boolean }[] {
-  return labels.map((l) => {
-    if (l.trim() === "...") return { lines: [], h: PETRI.dotsRow, dots: true };
+/** A row of a compact sequence: a transition (wrapped text), a ⋮ row ("..."), or a place between two transitions. */
+export type SequenceRow = { lines: RichLine[]; h: number; dots: boolean; place: { marked: boolean } | null };
+
+/** Rows of a compact sequence (T1, T2, …): wrapped text and minimum height of each. */
+export function sequenceRows(items: SequenceItem[], width: number, s: Style, measure: MeasureText): SequenceRow[] {
+  return items.map((l) => {
+    // A place: an arc down to it, the circle, an arc down to the next transition.
+    if (typeof l !== "string") return { lines: [], h: PETRI.place + PETRI.seqArc * 2, dots: false, place: { marked: l.marked } };
+    if (l.trim() === "...") return { lines: [], h: PETRI.dotsRow, dots: true, place: null };
     const lines = wrapRich(l, width, s, measure);
-    return { lines, h: lines.length * s.fontSize * DEFAULTS.lineHeight + PETRI.seqPad * 2, dots: false };
+    return { lines, h: lines.length * s.fontSize * DEFAULTS.lineHeight + PETRI.seqPad * 2, dots: false, place: null };
   });
 }
 
@@ -592,7 +597,10 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     if (cached) return cached;
     const sizing = resolveSizing(scope.sizing, parentSizing);
     const owner = "id" in scope ? `"${(scope as ModelNode).id}"` : "diagram";
-    const { matrix, diagnostics: d } = resolveMatrix(scope, owner);
+    // Petri nets flow top to bottom: without a layout, a scope stacks its nodes in one column
+    // (lanes still go side by side).
+    const column = model.type === "fmc-petri" && scope.children.some((c) => c.kind !== "lane");
+    const { matrix, diagnostics: d } = resolveMatrix(scope, owner, column);
     diagnostics.push(...d);
 
     // Tracks with a `...` and otherwise only `.` cells or nodes that also span other tracks
@@ -654,7 +662,10 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       // Petri net transitions are as wide as their text, centered in the cell.
       const min = minSize(child, parentSizing.get(child.id) ?? resolveSizing([], null));
       const w = Math.min(area.w, Math.max(min.w, PETRI.minTransition));
-      const box = { x: area.x + (area.w - w) / 2, y: area.y, w, h: area.h };
+      // They fill the cell's height; in a scope without a layout (rows stretched to line up
+      // with a longer lane) they keep their own height, centered.
+      const h = (child.parent ?? model).layout ? area.h : Math.min(area.h, min.h);
+      const box = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
       boxes.set(child.id, box);
       radii.set(child.id, 0);
       // Wrap within the box (+1: rounding must not push the last word to a new line).

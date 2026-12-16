@@ -98,7 +98,9 @@ export const labelAt = (text: string, after: number) => stringAt(text, after);
 export function setLabel(text: string, after: number, value: string | null): Edit[] {
   const cur = labelAt(text, after);
   if (value === null) return cur ? [{ start: after, end: cur.end, text: "" }] : [];
-  return [cur ? { start: cur.start, end: cur.end, text: quote(value) } : { start: after, end: after, text: ` ${quote(value)}` }];
+  // Right after `(` (an anonymous place): no space, `("label")`.
+  const space = text[after - 1] === "(" ? "" : " ";
+  return [cur ? { start: cur.start, end: cur.end, text: quote(value) } : { start: after, end: after, text: `${space}${quote(value)}` }];
 }
 
 // ------------------------------------------------------------------ attributes

@@ -75,7 +75,7 @@ layout {
 - Nodes with children must occupy a rectangle.
 - All rows must have the same number of cells.
 - Every node declared in a scope must appear in that scope's layout, and every id in the layout must be declared in that scope.
-- A scope without a `layout` places its children in one row, in declaration order.
+- A scope without a `layout` places its children in one row, in declaration order. In Petri nets it stacks them in one column instead (lanes still go side by side), see [Petri nets](#petri-nets-fmc-petri).
 - `}` must be on its own line.
 
 ### Scopes and nesting
@@ -494,6 +494,7 @@ render -> ready
 |---|---|
 | `transition t "Label"` | rectangle as wide as its text, centered in its cell; spanning several columns makes it a bar (fork/join) |
 | `transition t "T1" "T2" "Tn"` | compact sequence: the transitions directly on top of each other, no places between (`"..."` = a ⋮ row). Arcs come in at the top and leave at the bottom (ports pick other sides) |
+| `transition t "T1" () "T2" (marked) "T3"` | compact sequence with places between some of its transitions: `()` a place, `(marked)` one with a token, each with arcs to the transitions above and below. They have no id (arcs from elsewhere can't reach them) and no layout cell |
 | `nop n` | NOP: a small empty bar |
 | `place p` | place (capacity 1): small circle; `marked` adds a token; a label is an annotation beside it (right; `label:` moves it) |
 | `place p { capacity: 5 }` / `{ capacity: inf }` | multi-token place: larger circle with `cap. 5` below / double circle |
@@ -504,7 +505,38 @@ render -> ready
 
 Subnets and lanes may be `stacked` (n instances, copies behind).
 
-**Arcs** are `->` (directed) and connect a place with a transition (or NOP) only: two places or two transitions in a row are errors (for transitions without places between them use a compact sequence). A label is a condition, placed near the start of the arc (after the place; `channel-at` moves it). `weight: n` shows `[n]`. Arcs crossing a subnet's border must connect to the border's kind inside: transitions inside a transition-bordered subnet, places inside a place-bordered one. Lanes can't be connected (they are areas, arcs cross them).
+**Arcs** are `->` (directed) and connect a place with a transition (or NOP) only: two places or two transitions in a row are errors (for transitions without places between them use a compact sequence; with an unnamed place between them, `"T1" () "T2"`). A label is a condition, placed near the start of the arc (after the place; `channel-at` moves it). `weight: n` shows `[n]`. Arcs crossing a subnet's border must connect to the border's kind inside: transitions inside a transition-bordered subnet, places inside a place-bordered one. Lanes can't be connected (they are areas, arcs cross them).
+
+### Shortcuts: arc chains, lists and inline declarations
+
+Sequences of places and transitions are quicker to write as one statement:
+
+```
+lane client "Client" {
+  (ready "idle" marked) -> [send "send request"] -> (wait) -> [render "render page"] -> ready
+}
+lane server "Server" {
+  (inbox { capacity: 5 }) -> [accept "accept" () "parse"] -> (out) -> [reply "send reply"]
+}
+send -> inbox
+reply -> wait
+```
+
+- **Chains**: `a -> t -> b -> u` is one arc per hop. A condition (`"…"`) and a name (`#n`) after a node belong to the arc that ends there: `c -> fast "hit" -> merged`.
+- **Line breaks**: a chain may continue on the next line before or after an operator, or after a `,`; the formatter indents the later lines one level:
+
+  ```
+  (preset_start)
+    -> [dl_binary "Download the game binary"]
+    -> ()
+    -> [build_image "Build the image"]
+  ```
+- **Lists**: `a, b -> t` (join) and `t -> c, d` (fork) make an arc for every pair.
+- **Styling arcs**: `{ … }` and classes after an inner node apply to the arc that ends there; after the last node of a chain of several hops, to every arc of the chain (`a -> t -> b .slow { weight: 2 }`).
+- **Inline declarations**: `[t "Label"]` declares a transition, `[t "T1" () "T2"]` a compact sequence, `[n nop]` a NOP, `(p "Annotation" marked)` a place, where they are used. They take what the full declaration takes, inside the brackets: flags, classes and a `{ … }` block (`(inbox { capacity: 5 })`, `[t "T" .hot { fill: #fff8e6 }]`). A bare id refers to a node declared elsewhere (`-> ready`). A place without an id is **anonymous**: `()`, `(marked)`, `("annotation" marked { capacity: 2 })`. Nothing else can refer to it, and it has no layout cell, so it only works in a scope without a layout (an error otherwise).
+- Inline nodes belong to the scope the chain is written in and need a cell in its layout like any node, unless the scope has no layout: then its nodes stack **in one column**, in the order they first appear. Transitions there keep their own height, centered in their row. For nodes side by side (forks, joins) give the scope a layout.
+- Chains also work in the other diagram types (`a -> b -> c`, `a, b -o- c`); inline `[ ]` / `( )` declarations are Petri net nodes.
+- The formatter spaces chain lines but does not align them with the lines around.
 
 ## Text formatting
 

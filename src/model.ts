@@ -7,6 +7,7 @@ import type {
   Layout,
   NodeFlag,
   Range,
+  SequenceItem,
   Side,
   SizingProp,
   Statement,
@@ -45,13 +46,18 @@ export interface ModelNode extends Scope {
   /** Where the human figure sits relative to the label; null for non-human nodes. */
   humanSide: Side | null;
   table: ModelTable | null;
-  /** Petri nets: compact sequence (T1, T2, …) of a transition with several labels; null otherwise. */
-  sequence: string[] | null;
+  /**
+   * Petri nets: compact sequence (T1, T2, …) of a transition with several labels, with places
+   * between them where written (`"T1" () "T2"`); null otherwise.
+   */
+  sequence: SequenceItem[] | null;
   /** ER entity sets: `attribute "…"` lines (also shown in the label as `- …`). */
   attributes: string[];
   /** Style classes (`.name`), in order. */
   classes: string[];
   attrs: Attr[];
+  /** An anonymous place (`()` in an arc chain): no id to write, so no layout cell. */
+  anonymous: boolean;
   parent: ModelNode | null;
   depth: number;
   loc: Range;
@@ -240,9 +246,10 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
             label: s.label ?? (s.nodeKind === "place" || s.nodeKind === "nop" ? "" : s.id),
             flags: s.flags,
             humanSide: null,
+            anonymous: s.anonymous === true,
             table: null,
             attributes: [],
-            sequence: s.labels.length > 1 ? s.labels : null,
+            sequence: s.sequence ?? (s.labels.length > 1 ? s.labels : null),
             classes: s.classes,
             attrs: [],
             parent,
@@ -528,7 +535,14 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
     stmts.map((s): Statement => {
       switch (s.kind) {
         case "node":
-          return { ...s, id: id(s.id), label: s.label === null ? null : text(s.label), labels: s.labels.map(text), body: copy(s.body) };
+          return {
+            ...s,
+            id: id(s.id),
+            label: s.label === null ? null : text(s.label),
+            labels: s.labels.map(text),
+            ...(s.sequence ? { sequence: s.sequence.map((x) => (typeof x === "string" ? text(x) : x)) } : {}),
+            body: copy(s.body),
+          };
         case "edge":
           return {
             ...s,
