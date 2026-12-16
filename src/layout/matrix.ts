@@ -1,6 +1,6 @@
 import type { Layout } from "../syntax/ast.js";
 import { error, type Diagnostic } from "../diagnostics.js";
-import type { Scope } from "../model.js";
+import { layoutChildren, type Scope } from "../model.js";
 import { isConnected, type Cell } from "./shape.js";
 
 /** A node's area in a matrix, 0-based. */
@@ -31,14 +31,16 @@ export interface Matrix {
  * Turn a scope's `layout` block into placements. Without a layout block the children are
  * placed left to right in declaration order (with `column`: top to bottom).
  */
+/** `children`: the nodes the layout places (group lanes' nodes instead of the lanes, see `layoutChildren`). */
 export function resolveMatrix(scope: Scope, owner: string, column = false): { matrix: Matrix; diagnostics: Diagnostic[] } {
+  const children = layoutChildren(scope);
   const diagnostics: Diagnostic[] = [];
   const placements = new Map<string, Placement>();
   const layout = scope.layout;
 
   if (!layout) {
-    const n = scope.children.length;
-    scope.children.forEach((c, i) => placements.set(c.id, { row: column ? i : 0, col: column ? 0 : i, rowSpan: 1, colSpan: 1, cells: null }));
+    const n = children.length;
+    children.forEach((c, i) => placements.set(c.id, { row: column ? i : 0, col: column ? 0 : i, rowSpan: 1, colSpan: 1, cells: null }));
     return { matrix: { rows: column ? n : Math.min(n, 1), cols: column ? Math.min(n, 1) : n, placements, ellipses: [] }, diagnostics };
   }
 
@@ -57,7 +59,7 @@ export function resolveMatrix(scope: Scope, owner: string, column = false): { ma
     }),
   );
 
-  const childIds = new Set(scope.children.map((c) => c.id));
+  const childIds = new Set(children.map((c) => c.id));
   for (const [id, list] of cells) {
     const loc = locOf(layout, id);
     if (!childIds.has(id)) {
@@ -74,7 +76,7 @@ export function resolveMatrix(scope: Scope, owner: string, column = false): { ma
         diagnostics.push(error(`The cells of "${id}" must be connected side by side in the layout of ${owner}`, loc));
         continue;
       }
-      if (scope.children.find((c) => c.id === id)!.children.length) {
+      if (children.find((c) => c.id === id)!.children.length) {
         diagnostics.push(error(`"${id}" has children, so it must occupy a rectangle in the layout of ${owner}`, loc));
         continue;
       }
@@ -88,12 +90,16 @@ export function resolveMatrix(scope: Scope, owner: string, column = false): { ma
     });
   }
 
-  for (const child of scope.children) {
+  for (const child of children) {
     if (cells.has(child.id)) continue;
     if (child.anonymous) {
       // Its range is the whole `( … )`.
       diagnostics.push(error(`An anonymous place () can't go into the layout of ${owner}: give it an id, (p), and a cell, or leave the layout out`, child.loc));
-    } else diagnostics.push(error(`"${child.id}" is missing from the layout of ${owner}`, child.idLoc));
+    } else {
+      // A group lane's node: its cell is in the layout around the lane.
+      const lane = child.parent?.group ? ` (lane "${child.parent.id}" places its nodes there)` : "";
+      diagnostics.push(error(`"${child.id}" is missing from the layout of ${owner}${lane}`, child.idLoc));
+    }
   }
 
   const idAt = (row: number, col: number) => layout.rows[row]?.cells[col]?.id ?? null;

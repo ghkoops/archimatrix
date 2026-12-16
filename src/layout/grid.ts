@@ -1,6 +1,6 @@
-import type { SequenceItem, SizingProp } from "../syntax/ast.js";
+import type { SizingProp } from "../syntax/ast.js";
 import { error, warning, type Diagnostic } from "../diagnostics.js";
-import { partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope } from "../model.js";
+import { layoutChildren, layoutScope, partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope } from "../model.js";
 import { resolveMatrix, type EllipsisDir, type Matrix } from "./matrix.js";
 import { buildShape, type Shape } from "./shape.js";
 import { estimateTextWidth, type MeasureText } from "../render/text.js";
@@ -85,11 +85,17 @@ interface Tracks {
   dotCols: boolean[];
   dotRows: boolean[];
   sizing: Sizing;
+  /** Extra room before each row (beyond the gap or padding): group lane titles. */
+  gapBefore: number[];
+  /** Cell ranges (inclusive) of the group lanes in this scope. */
+  laneCells: Map<string, { r0: number; r1: number; c0: number; c1: number }>;
   width: number;
   height: number;
 }
 
 export const DEFAULTS = {
+  /** Space between a group lane's title and its first row. */
+  laneTitleGap: 4,
   cellW: 140,
   cellH: 70,
   /** Default size of a column/row holding only `...` (and `.`) cells. */
@@ -653,7 +659,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     const colW = dotCols.map((d, i) => sizing.columns[i] ?? (d ? DEFAULTS.ellipsisTrack : sizing.cellW));
     const rowH = dotRows.map((d, i) => sizing.rows[i] ?? (d ? DEFAULTS.ellipsisTrack : sizing.cellH));
 
-    const entries = scope.children
+    const entries = layoutChildren(scope)
       .map((c) => ({ c, p: matrix.placements.get(c.id) }))
       .filter((e): e is { c: ModelNode; p: NonNullable<typeof e.p> } => !!e.p)
       .map((e) => ({ ...e, min: minSize(e.c, sizing) }));
@@ -672,6 +678,27 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       }
     }
 
+    // Group lanes: an area around their nodes' cells, the title at its top; the gap above
+    // the lane's first row grows to fit the title.
+    const gapBefore: number[] = rowH.map(() => 0);
+    const laneCells: Tracks["laneCells"] = new Map();
+    for (const lane of scope.children) {
+      if (!lane.group) continue;
+      const ps = lane.children.map((c) => matrix.placements.get(c.id)).filter((p) => !!p);
+      if (!ps.length) continue;
+      const r = {
+        r0: Math.min(...ps.map((p) => p.row)),
+        r1: Math.max(...ps.map((p) => p.row + p.rowSpan - 1)),
+        c0: Math.min(...ps.map((p) => p.col)),
+        c1: Math.max(...ps.map((p) => p.col + p.colSpan - 1)),
+      };
+      laneCells.set(lane.id, r);
+      const room = (r.r0 === 0 ? sizing.padding : sizing.gapY) / 2;
+      const title = lane.label ? reserve(lane).top : 0;
+      gapBefore[r.r0] = Math.max(gapBefore[r.r0]!, title + DEFAULTS.laneTitleGap - room);
+    }
+    checkLaneAreas(scope, owner, matrix, laneCells, diagnostics);
+
     const sum = (xs: number[], gap: number) => xs.reduce((a, b) => a + b, 0) + gap * Math.max(0, xs.length - 1);
     const t: Tracks = {
       matrix,
@@ -680,8 +707,10 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       dotCols,
       dotRows,
       sizing,
+      gapBefore,
+      laneCells,
       width: sum(colW, sizing.gapX) + sizing.padding * 2,
-      height: sum(rowH, sizing.gapY) + sizing.padding * 2,
+      height: sum(rowH, sizing.gapY) + sizing.padding * 2 + gapBefore.reduce((a, b) => a + b, 0),
     };
     tracksCache.set(scope, t);
     return t;
@@ -702,7 +731,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       // They fill the height of the rows they span as sized; rows stretched further (to line up
       // with a longer lane) don't stretch them, they stay centered. In a scope without a layout
       // they keep their own height.
-      const nominal = (child.parent ?? model).layout ? (nominalH.get(child.id) ?? area.h) : 0;
+      const nominal = layoutScope(model, child).layout ? (nominalH.get(child.id) ?? area.h) : 0;
       const h = Math.min(area.h, Math.max(min.h, nominal));
       const box = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
       boxes.set(child.id, box);
@@ -967,7 +996,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     const colW = spread(t.colW, w - t.width, t.dotCols);
     const rowH = spread(t.rowH, h - t.height, t.dotRows);
     const colX = offsets(colW, x + t.sizing.padding, t.sizing.gapX);
-    const rowY = offsets(rowH, y + t.sizing.padding, t.sizing.gapY);
+    const rowY = offsets(rowH, y + t.sizing.padding, t.sizing.gapY, t.gapBefore);
     const o = own("id" in scope ? (scope as ModelNode).id : "");
     o.lanesX.push(x + t.sizing.padding / 2, x + w - t.sizing.padding / 2);
     o.lanesY.push(y + t.sizing.padding / 2, y + h - t.sizing.padding / 2);
@@ -995,7 +1024,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       for (let r = r0; r <= r1; r++) if (taken.has(`${r},${c}`)) return false;
       return true;
     };
-    for (const child of scope.children) {
+    for (const child of layoutChildren(scope)) {
       const p = t.matrix.placements.get(child.id);
       if (!p) continue;
       {
@@ -1035,6 +1064,27 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
         nominalH.set(child.id, nh);
         // Leaf nodes fill their whole area, so everything in a row/column shares its size.
         placeLeaf(child, { x: bx, y: by, w: bw, h: bh });
+      }
+    }
+    // Group lanes: the area around their nodes' cells, to the middle of the gaps around it
+    // (at the scope's edge: the middle of the padding).
+    const { gapX, gapY, padding } = t.sizing;
+    for (const lane of scope.children) {
+      const r = t.laneCells.get(lane.id);
+      if (!r) continue;
+      const x0 = r.c0 === 0 ? x + padding / 2 : colX[r.c0]! - gapX / 2;
+      const x1 = r.c1 === colW.length - 1 ? x + w - padding / 2 : colX[r.c1]! + colW[r.c1]! + gapX / 2;
+      const y0 = r.r0 === 0 ? y + padding / 2 : rowY[r.r0 - 1]! + rowH[r.r0 - 1]! + gapY / 2;
+      const y1 = r.r1 === rowH.length - 1 ? y + h - padding / 2 : rowY[r.r1]! + rowH[r.r1]! + gapY / 2;
+      const box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      boxes.set(lane.id, box);
+      labels.set(lane.id, wrap(lane, Infinity));
+      radii.set(lane.id, 0);
+      parentSizing.set(lane.id, t.sizing);
+      if (lane.label) {
+        const rr = reserve(lane);
+        const at = placeLabel(box, labelPlacement(lane, styleOf(lane)), rr.bw, rr.bh);
+        o.headers.push({ x: at.x - DEFAULTS.labelPadX, y: at.y - DEFAULTS.labelPadY, w: rr.bw + DEFAULTS.labelPadX * 2, h: rr.bh + DEFAULTS.labelPadY * 2 });
       }
     }
   };
@@ -1232,12 +1282,38 @@ function spread(sizes: number[], extra: number, fixed: boolean[] = []): number[]
   return sizes.map((s, i) => (grows[i] ? s + extra / n : s));
 }
 
-function offsets(sizes: number[], start: number, gap: number): number[] {
+/** Start of each track; `before`: extra room before a track (beyond the gap). */
+function offsets(sizes: number[], start: number, gap: number, before: number[] = []): number[] {
   const out: number[] = [];
   let pos = start;
-  for (const s of sizes) {
+  sizes.forEach((s, i) => {
+    pos += before[i] ?? 0;
     out.push(pos);
     pos += s + gap;
-  }
+  });
   return out;
+}
+
+/**
+ * Group lane areas (the rectangles around their nodes' cells) may not overlap, and no other
+ * node may sit inside one.
+ */
+function checkLaneAreas(scope: Scope, owner: string, matrix: Matrix, laneCells: Tracks["laneCells"], diagnostics: Diagnostic[]) {
+  const lanes = scope.children.filter((c) => laneCells.has(c.id));
+  const meets = (a: { r0: number; r1: number; c0: number; c1: number }, p: { row: number; col: number; rowSpan: number; colSpan: number }) =>
+    p.row <= a.r1 && p.row + p.rowSpan - 1 >= a.r0 && p.col <= a.c1 && p.col + p.colSpan - 1 >= a.c0;
+  lanes.forEach((lane, i) => {
+    const area = laneCells.get(lane.id)!;
+    for (const other of lanes.slice(i + 1)) {
+      const b = laneCells.get(other.id)!;
+      if (meets(area, { row: b.r0, col: b.c0, rowSpan: b.r1 - b.r0 + 1, colSpan: b.c1 - b.c0 + 1 })) {
+        diagnostics.push(error(`Lanes "${lane.id}" and "${other.id}" overlap in the layout of ${owner}: a lane's area is the rectangle around its nodes' cells`, other.idLoc));
+      }
+    }
+    for (const n of layoutChildren(scope)) {
+      const p = matrix.placements.get(n.id);
+      if (!p || n.parent === lane || lanes.some((l) => l === n.parent && l !== lane)) continue;
+      if (meets(area, p)) diagnostics.push(error(`"${n.id}" sits in the area of lane "${lane.id}" (the rectangle around its nodes' cells) but is not declared in it`, n.idLoc));
+    }
+  });
 }

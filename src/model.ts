@@ -41,6 +41,11 @@ export interface ModelTable {
 export interface ModelNode extends Scope {
   id: string;
   kind: ModelNodeKind;
+  /**
+   * Petri net lanes that only group nodes: no layout of their own and no cell in their scope's
+   * layout; their nodes are placed in that layout instead (see `layoutChildren`).
+   */
+  group: boolean;
   label: string;
   flags: NodeFlag[];
   /** Where the human figure sits relative to the label; null for non-human nodes. */
@@ -249,6 +254,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
             flags: s.flags,
             humanSide: null,
             anonymous: s.anonymous === true,
+            group: false,
             table: null,
             attributes: [],
             sequence: s.sequence ?? (s.labels.length > 1 ? s.labels : null),
@@ -320,6 +326,11 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
   const ER_ARC = new Set(["card-from", "card-to", "role-from", "role-to"]);
   for (const n of model.nodes.values()) {
     for (const a of n.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to edges of ER diagrams`, a.loc));
+    // Lane divider lines (Petri nets).
+    for (const a of n.attrs) if ((a.key === "border" || a.key === "stroke-dasharray") && n.kind !== "lane") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+  }
+  for (const e of model.edges) {
+    for (const a of e.attrs) if (a.key === "border" || a.key === "stroke-dasharray") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
   }
   for (const e of model.edges) {
     for (const a of e.attrs) {
@@ -457,7 +468,30 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     }
   });
 
+  markGroupLanes(model);
   return { model, diagnostics };
+}
+
+/** Sets `group` on lanes whose nodes are placed in the layout of the scope the lane sits in. */
+function markGroupLanes(model: Model) {
+  for (const n of model.nodes.values()) {
+    if (n.kind !== "lane" || n.layout) continue;
+    const scope = n.parent ?? model;
+    const ids = new Set((scope.layout?.rows ?? []).flatMap((r) => r.cells.map((c) => c.id)));
+    n.group = !ids.has(n.id) && n.children.some((c) => ids.has(c.id));
+  }
+}
+
+/** The nodes a scope's layout places: its children, with group lanes replaced by their nodes. */
+export function layoutChildren(scope: Scope): ModelNode[] {
+  return scope.children.flatMap((c) => (c.group ? c.children : [c]));
+}
+
+/** The scope whose layout places a node: its parent, or for a group lane's node the lane's scope. */
+export function layoutScope(model: Model, n: ModelNode): Scope {
+  const p = n.parent;
+  if (!p) return model;
+  return p.group ? (p.parent ?? model) : p;
 }
 
 function collectClassUses(stmts: Statement[]): { c: string; loc: Range }[] {

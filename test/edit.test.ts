@@ -179,6 +179,35 @@ agent b "B" {
   });
 });
 
+group("lanes in the diagram's layout", () => {
+  const LANES = `diagram fmc-petri
+layout {
+  a  .  b
+}
+lane l "L" {
+  place a
+}
+lane m "M" {
+  transition b
+}
+`;
+
+  it("places a lane's node in the diagram's layout", () => {
+    expect(node(LANES, "a").layoutOwner).toBeNull();
+    const where = layoutOf(map(LANES), node(LANES, "a"))!;
+    expect(where.placed).toBe(true);
+    expect(where.layout.owner).toBeNull();
+  });
+
+  it("duplicates a lane's node into the lane and a free cell of the diagram's layout", () => {
+    const dup = duplicateNode(LANES, map(LANES), "a")!;
+    const out = applyEdits(LANES, dup.edits);
+    expect(out).toContain(`lane l "L" {\n  place a\n  place ${dup.id}\n}`);
+    expect(out).toContain(`layout {\n  a  ${dup.id}  b\n}`);
+    parses(out);
+  });
+});
+
 group("stripTrailing", () => {
   it("removes whitespace at line ends, keeping what is before `keep` and mapping offsets", () => {
     const text = "a  \nb \t\n  \nc";

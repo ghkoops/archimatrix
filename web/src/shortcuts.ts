@@ -120,3 +120,35 @@ export function shortcutLabel(s: Shortcut | null): string {
   if (isMac) return `${s.ctrl ? "⌃" : ""}${s.alt ? "⌥" : ""}${s.shift ? "⇧" : ""}${s.meta ? "⌘" : ""}${keyName(s.code)}`;
   return [s.ctrl && "Ctrl", s.alt && "Alt", s.shift && "Shift", s.meta && "Win", keyName(s.code)].filter(Boolean).join("+");
 }
+
+// ------------------------------------------------------------------ box selection (mouse)
+
+/** Modifier keys held while clicking or dragging for a box (column) selection. */
+export type BoxSelect = "shift-alt" | "alt" | "mod-alt" | "mod-shift";
+
+export const BOX_SELECT: { id: BoxSelect; label: string }[] = [
+  { id: "shift-alt", label: isMac ? "⇧⌥ Shift+Option" : "Shift+Alt" },
+  { id: "alt", label: isMac ? "⌥ Option" : "Alt" },
+  { id: "mod-alt", label: isMac ? "⌘⌥ Cmd+Option" : "Ctrl+Alt" },
+  { id: "mod-shift", label: isMac ? "⌘⇧ Cmd+Shift" : "Ctrl+Shift" },
+];
+
+const BOX_KEY = "archimatrix.boxSelect";
+
+export function loadBoxSelect(): BoxSelect {
+  const v = localStorage.getItem(BOX_KEY);
+  return BOX_SELECT.some((o) => o.id === v) ? (v as BoxSelect) : "shift-alt";
+}
+
+export function saveBoxSelect(v: BoxSelect) {
+  if (v === "shift-alt") localStorage.removeItem(BOX_KEY);
+  else localStorage.setItem(BOX_KEY, v);
+}
+
+/** Whether a mouse press holds exactly the box selection's modifiers. */
+export function isBoxSelect(e: MouseEvent, v: BoxSelect): boolean {
+  const mod = isMac ? e.metaKey : e.ctrlKey;
+  const other = isMac ? e.ctrlKey : e.metaKey;
+  const want = { "shift-alt": [false, true, true], alt: [false, true, false], "mod-alt": [true, true, false], "mod-shift": [true, false, true] }[v];
+  return !other && mod === want[0] && e.altKey === want[1] && e.shiftKey === want[2];
+}

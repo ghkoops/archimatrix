@@ -77,6 +77,10 @@ export interface Style {
   iconSize: number | null;
   /** Icon stroke color; null = the node's stroke color. */
   iconColor: string | null;
+  /** Petri net lanes: sides with a divider line (`border: right bottom`); null = the sides facing another lane. */
+  border: ("top" | "right" | "bottom" | "left")[] | null;
+  /** Dash pattern of lines (`stroke-dasharray: 8 5`, `none` = solid); null = default for the kind. */
+  strokeDasharray: string | null;
 }
 
 export type IconPosition =
@@ -140,6 +144,8 @@ const base: Style = {
   iconPosition: { kind: "beside", side: "top" },
   iconSize: null,
   iconColor: null,
+  border: null,
+  strokeDasharray: null,
 };
 
 export const defaultTheme: Theme = {
@@ -166,7 +172,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -300,6 +306,22 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
           break;
         }
         s.shape = v;
+        break;
+      }
+      case "border": {
+        // Sides of a lane with a divider line: any of top right bottom left, or all / none.
+        const words = a.values.map(String);
+        const sides = ["top", "right", "bottom", "left"] as const;
+        if (words.length === 1 && (words[0] === "all" || words[0] === "none")) s.border = words[0] === "all" ? [...sides] : [];
+        else if (words.length && words.every((w) => (sides as readonly string[]).includes(w))) s.border = words as typeof s.border;
+        else diagnostics?.push(warning(`Invalid border "${words.join(" ")}" (expected: sides top right bottom left, all or none)`, a.loc));
+        break;
+      }
+      case "stroke-dasharray": {
+        const words = a.values.map(String);
+        if (words.length === 1 && words[0] === "none") s.strokeDasharray = "none";
+        else if (words.length && words.every((w) => /^\d+(\.\d+)?$/.test(w))) s.strokeDasharray = words.join(" ");
+        else diagnostics?.push(warning(`Invalid stroke-dasharray "${words.join(" ")}" (expected: lengths like 8 5, or none)`, a.loc));
         break;
       }
       case "capacity": {

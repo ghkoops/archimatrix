@@ -1,4 +1,5 @@
 import { buildModel, parse } from "../../src/index.js";
+import { layoutScope } from "../../src/model.js";
 import type { Attr } from "../../src/syntax/ast.js";
 
 /** Source ranges (text offsets) of the elements: nodes by id (SVG data-id), edges by index (data-edge). */
@@ -11,6 +12,8 @@ export interface SourceMap {
     idEnd: number;
     /** Id of the enclosing node; null at the top level. */
     parent: string | null;
+    /** Id of the scope whose layout places the node (a group lane's nodes: the lane's scope); null: the diagram. */
+    layoutOwner: string | null;
     kind: string;
     /** The node's own attributes (`key: value`), for the context menu. */
     attrs: SourceAttr[];
@@ -61,6 +64,10 @@ export function describe(text: string): { stats: { type: string; nodes: number; 
           idStart: n.idLoc.start.offset,
           idEnd: n.idLoc.end.offset,
           parent: n.parent?.id ?? null,
+          layoutOwner: (() => {
+            const s = layoutScope(model, n);
+            return "id" in s ? (s.id as string) : null;
+          })(),
           kind: n.kind,
           attrs: n.attrs.map(attrRange),
           inline: /[[(]/.test(text[n.loc.start.offset] ?? ""),

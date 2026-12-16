@@ -501,9 +501,52 @@ render -> ready
 | `place p stack` / `place p return` | stack place (S) / return place (R) |
 | `transition t "Sub" { layout … }` | transition-bordered subnet: grey rectangle, title top left |
 | `place p "Sub" { layout … }` | place-bordered subnet: grey rounded rectangle, title top left |
-| `lane l "Agent" { layout … }` | swimlane: no box, the responsible agent's name (bold italic) on top, a dashed divider to the next lane |
+| `lane l "Agent" { … }` | swimlane: no box, the responsible agent's name (bold italic) at its top left, dashed dividers to the neighbouring lanes (see [Lanes](#lanes)) |
 
 Subnets and lanes may be `stacked` (n instances, copies behind).
+
+### Lanes
+
+A lane groups nodes under a title; it does not lay them out. Its nodes are declared in its block and placed in the layout of the scope the lane sits in, normally the diagram's, so rows and columns are shared across lanes. The lane's area is the rectangle around its nodes' cells (empty cells inside it belong to the lane), reaching to the middle of the gaps around it, or of the padding at the diagram's edge. Lanes need not be full columns, as on the reference sheet:
+
+```
+diagram fmc-petri "Web Server"
+
+layout {
+  ready   .  req      mutex
+  send    .  accept   .
+  .       .  p1       .
+  .       .  receive  .
+  .       .  c_start  .
+  wait    .  c_work   .
+  render  .  c_done   .
+}
+
+lane browser "Web Browser" {     // columns 1–2, all rows
+  place      ready  marked
+  transition send   "send request"
+  place      wait
+  transition render "render page"
+}
+lane server "Master Server" {    // columns 3–4, rows 1–4
+  place      req
+  place      mutex "mutex" marked { label: left }
+  transition accept  "accept"
+  place      p1
+  transition receive "receive request"
+}
+lane child "Child Server" {      // columns 3–4, rows 5–7
+  place      c_start
+  transition c_work "process"
+  place      c_done
+}
+```
+
+- The title sits at the top left of the area; the gap above the lane's first row grows to fit it.
+- A dashed divider runs in the middle of the gap toward the lanes on the right and below. `border: right bottom` (any of `top right bottom left`, or `all`, `none`) picks the sides instead; on a side without a neighbouring lane the line runs along the area's edge. `stroke`, `stroke-width` and `stroke-dasharray` (`8 5` by default, `none` = solid) style it.
+- Lane areas may not overlap, and a node of the scope may not sit in a lane's area without being declared in that lane (errors).
+- A lane inside such a lane is an error. Subnets inside a lane are cells of the layout as usual, with their own inner layout.
+- **Lanes as boxes**: a lane with a `layout` of its own, or whose id is a cell of its scope's layout, is laid out like a subnet instead: its nodes in its own grid, the lane as one cell (as in the example at the top of this section). Without a layout and without cells for its nodes in the layout around it, its nodes stack in one column.
 
 **Arcs** are `->` (directed) and connect a place with a transition (or NOP) only: two places or two transitions in a row are errors (for transitions without places between them use a compact sequence; with an unnamed place between them, `"T1" () "T2"`). A label is a condition, placed near the start of the arc (after the place; `channel-at` moves it). `weight: n` shows `[n]`. Arcs crossing a subnet's border must connect to the border's kind inside: transitions inside a transition-bordered subnet, places inside a place-bordered one. Lanes can't be connected (they are areas, arcs cross them).
 

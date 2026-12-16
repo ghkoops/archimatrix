@@ -1,0 +1,39 @@
+diagram fmc-petri "Web Server (lanes in one layout)"
+
+// The diagram's layout places every node; each lane is the area around its nodes' cells,
+// so rows are shared across lanes and lanes need not be full columns.
+layout {
+  ready   .  req      mutex
+  send    .  accept   .
+  .       .  p1       .
+  .       .  receive  .
+  .       .  c_start  .
+  wait    .  c_work   .
+  render  .  c_done   .
+}
+
+lane browser "Web Browser" {
+  place      ready  marked
+  transition send   "send request"
+  place      wait
+  transition render "render page"
+}
+
+lane server "Master Server" {
+  place      req
+  place      mutex   "mutex" marked { label: left }
+  transition accept  "accept"
+  place      p1
+  transition receive "receive request"
+}
+
+lane child "Child Server" {
+  place      c_start
+  transition c_work "process" "return page"
+  place      c_done
+}
+
+ready -> send -> req -> accept -> p1 -> receive -> c_start -> c_work -> c_done
+mutex -> accept
+send -> wait -> render -> ready
+c_done.left -> render.right

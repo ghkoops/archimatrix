@@ -42,6 +42,22 @@ import {
   type Pair,
   type Range,
 } from "./fold.js";
+import {
+  box as boxSels,
+  copyText,
+  edit as editSels,
+  lineCol,
+  move as moveSels,
+  normalize,
+  pasteOp,
+  selFrom as fromOf,
+  selTo as toOf,
+  type LineCol,
+  type Move,
+  type Op,
+  type Sel,
+} from "./multicursor.js";
+import { BOX_SELECT, isBoxSelect, loadBoxSelect, saveBoxSelect, type BoxSelect } from "./shortcuts.js";
 import { COMMANDS, DEFAULTS, commandFor, fromEvent, loadKeyboardLayout, loadShortcuts, same, saveShortcuts, shortcutLabel, type Command } from "./shortcuts.js";
 
 /**
@@ -115,6 +131,20 @@ $("version").textContent = `v${__VERSION__}`;
 const STORAGE_KEY = "archimatrix.source";
 const EXAMPLE_KEY = "archimatrix.example";
 const LINE_HEIGHT = 22; // #source line-height in px
+
+/**
+ * Cursors of a box (column) selection, in view offsets; null: just the textarea's own selection.
+ * The textarea keeps a collapsed selection at the last cursor (so it scrolls along); the others
+ * are drawn on top (see "editor: several cursors").
+ */
+let multi: Sel[] | null = null;
+/** The box selection being made: where it started and where it reaches (columns may pass line ends). */
+let boxEnds: { a: LineCol; b: LineCol } | null = null;
+/** An edit at the cursors is being applied (its input event keeps them). */
+let multiEditing = false;
+/** Where the other cursors are drawn (before the textarea, like the brace marks). */
+const multiLayer = document.createElement("div");
+multiLayer.className = "multi-layer";
 let activeTab: "preview" | "ascii" = "preview";
 let pngScale = 2;
 
@@ -386,6 +416,7 @@ function syncScroll() {
   gutter.scrollTop = source.scrollTop;
   updateColorButton();
   updateBraceMarks();
+  renderMulti();
 }
 
 // ------------------------------------------------------------------ editor: folding
@@ -636,6 +667,203 @@ function updateBraceMarks() {
   guide.style.height = `${b.y - a.y - LINE_HEIGHT}px`;
 }
 source.addEventListener("focus", updateBraceMarks);
+
+// ------------------------------------------------------------------ editor: several cursors
+
+
+/** The cursors: the several ones, or the textarea's selection. */
+function currentSels(): Sel[] {
+  if (multi) return multi;
+  const { selectionStart: a, selectionEnd: b, selectionDirection: d } = source;
+  return [d === "backward" ? { anchor: b, head: a } : { anchor: a, head: b }];
+}
+
+/** Use these cursors; one (or none) goes back to the textarea's own selection. */
+function setMulti(sels: Sel[] | null) {
+  const list = sels ? normalize(sels) : [];
+  multi = list.length > 1 ? list : null;
+  if (!multi) boxEnds = null;
+  if (list.length === 1) {
+    const s = list[0]!;
+    source.setSelectionRange(fromOf(s), toOf(s), s.head < s.anchor ? "backward" : "forward");
+  } else if (multi) {
+    const last = multi[multi.length - 1]!;
+    source.setSelectionRange(last.head, last.head);
+  }
+  source.classList.toggle("multi", !!multi);
+  renderMulti();
+  updateCursor();
+}
+
+function renderMulti() {
+  if (!multiLayer.isConnected) source.before(multiLayer);
+  if (!multi) {
+    if (multiLayer.firstChild) multiLayer.innerHTML = "";
+    return;
+  }
+  const w = charWidth();
+  multiLayer.innerHTML = multi
+    .map((s) => {
+      const a = caretPoint(fromOf(s));
+      const h = caretPoint(s.head);
+      const sel = toOf(s) > fromOf(s) ? `<div class="multi-sel" style="transform: translate(${a.x}px, ${a.y}px); width: ${(toOf(s) - fromOf(s)) * w}px"></div>` : "";
+      return `${sel}<div class="multi-caret" style="transform: translate(${h.x}px, ${h.y}px)"></div>`;
+    })
+    .join("");
+}
+
+/** Apply `op` at every cursor, as one editing step. */
+function multiEdit(op: Op) {
+  const view = source.value;
+  const r = editSels(view, multi!, op);
+  boxEnds = null;
+  if (!r.edits.length) return setMulti(r.sels);
+  // The edits leave fold markers (and so the folded bodies) alone: the folds stay.
+  const docEdits = r.edits.map((e) => ({ start: toDoc(e.start, folds), end: toDoc(e.end, folds), text: e.text }));
+  const map = (pos: number) => {
+    let shift = 0;
+    for (const e of docEdits) {
+      if (e.end <= pos && !(e.start === e.end && e.start === pos)) shift += e.text.length - (e.end - e.start);
+      else if (e.start < pos) return e.start + shift + e.text.length;
+    }
+    return pos + shift;
+  };
+  multiEditing = true;
+  try {
+    setDoc(applyEdits(doc(), docEdits), { map });
+  } finally {
+    multiEditing = false;
+  }
+  // The text shown is the expected one unless the folds changed after all: then one cursor.
+  setMulti(source.value === r.text ? r.sels : null);
+}
+
+// Several cursors: typing, deleting, moving and the clipboard act at each.
+const MOVES: Record<string, Move> = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down", Home: "home", End: "end" };
+source.addEventListener(
+  "keydown",
+  (e) => {
+    if (!multi || e.isComposing || recording || commandFor(e, shortcuts)) return;
+    const plain = !e.metaKey && !e.ctrlKey;
+    const stop = () => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    if (e.key === "Escape") {
+      stop();
+      return setMulti([multi[multi.length - 1]!]);
+    }
+    const dir = MOVES[e.key];
+    if (dir && plain && !e.altKey) {
+      stop();
+      boxEnds = null;
+      return setMulti(moveSels(source.value, multi, dir, e.shiftKey));
+    }
+    let op: Op | null = null;
+    if (plain && e.key === "Backspace") op = { kind: "backspace" };
+    else if (plain && e.key === "Delete") op = { kind: "delete" };
+    else if (plain && e.key === "Enter") op = { kind: "insert", text: "\n" };
+    else if (plain && e.key === "Tab" && !e.shiftKey) op = { kind: "insert", text: "  " };
+    else if (plain && e.key.length === 1) op = { kind: "insert", text: e.key };
+    else if (!plain && /^[cxv]$/i.test(e.key)) return; // copy / cut / paste events below
+    else if (!plain || e.key === "Tab") {
+      // Anything else (undo, select all, …): back to one cursor, then as usual.
+      setMulti([multi[multi.length - 1]!]);
+      return;
+    }
+    if (op) {
+      stop();
+      closeCompletion();
+      multiEdit(op);
+    }
+  },
+  true,
+);
+/** The selections in the source (folded bodies included), for the clipboard. */
+const multiCopy = () => copyText(doc(), multi!.map((s) => ({ anchor: toDoc(s.anchor, folds), head: toDoc(s.head, folds) })));
+for (const type of ["copy", "cut"] as const) {
+  source.addEventListener(
+    type,
+    (e) => {
+      if (!multi) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.clipboardData?.setData("text/plain", multiCopy());
+      if (type === "cut") multiEdit({ kind: "insert", text: "" });
+    },
+    true,
+  );
+}
+source.addEventListener(
+  "paste",
+  (e) => {
+    if (!multi) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    multiEdit(pasteOp(e.clipboardData?.getData("text/plain") ?? "", multi));
+  },
+  true,
+);
+// Any other change (undo, a menu, formatting): back to one cursor.
+source.addEventListener("input", () => {
+  if (multi && !multiEditing) setMulti(null);
+});
+source.addEventListener("compositionstart", () => multi && setMulti([multi[multi.length - 1]!]));
+
+/** Line and column under a point; the column may lie past the line's end (box selection). */
+function cellAtPoint(clientX: number, clientY: number): LineCol {
+  const r = source.getBoundingClientRect();
+  const cs = getComputedStyle(source);
+  const lines = source.value.split("\n").length;
+  const line = Math.max(0, Math.min(lines - 1, Math.floor((clientY - r.top - parseFloat(cs.paddingTop) + source.scrollTop) / LINE_HEIGHT)));
+  const col = Math.max(0, Math.round((clientX - r.left - parseFloat(cs.paddingLeft) + source.scrollLeft) / charWidth()));
+  return { line, col };
+}
+
+// Mouse: click (or drag) with the box selection's modifiers (settings; default ⇧⌥ / Shift+Alt)
+// selects a box from the cursor to the pointer; a plain click goes back to one cursor.
+let boxSelect: BoxSelect = loadBoxSelect();
+source.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.button !== 0) return;
+    if (isBoxSelect(e, boxSelect)) {
+      e.preventDefault();
+      source.focus({ preventScroll: true });
+      // A click: from where the box started (still selecting) or the cursor to the pointer.
+      // A drag: from where it was pressed.
+      const sels = currentSels();
+      const pressed = cellAtPoint(e.clientX, e.clientY);
+      const ends = { a: boxEnds?.a ?? lineCol(source.value, sels[sels.length - 1]!.head), b: pressed };
+      let dragging = false;
+      const drag = (ev: PointerEvent) => {
+        const at = cellAtPoint(ev.clientX, ev.clientY);
+        if (ev !== e && !dragging && (at.line !== pressed.line || at.col !== pressed.col)) {
+          dragging = true;
+          ends.a = pressed;
+        }
+        ends.b = at;
+        setMulti(boxSels(source.value, ends.a, ends.b));
+        boxEnds = ends;
+      };
+      drag(e);
+      const up = () => {
+        window.removeEventListener("pointermove", drag);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", drag);
+      window.addEventListener("pointerup", up);
+    } else if (multi) setMulti(null);
+  },
+  true,
+);
+const boxSelectEl = $("box-select") as HTMLSelectElement;
+boxSelectEl.innerHTML = BOX_SELECT.map((o) => `<option value="${o.id}">${escapeHtml(o.label)}</option>`).join("");
+boxSelectEl.value = boxSelect;
+boxSelectEl.addEventListener("change", () => {
+  boxSelect = boxSelectEl.value as BoxSelect;
+  saveBoxSelect(boxSelect);
+});
 
 // ------------------------------------------------------------------ settings: keyboard shortcuts
 
@@ -1914,7 +2142,7 @@ function updateCursor() {
   const line = before.split("\n").length;
   const col = pos - before.lastIndexOf("\n");
   updateBraceMarks();
-  $("cursor-pos").textContent = `Ln ${line}, Col ${col}`;
+  $("cursor-pos").textContent = `Ln ${line}, Col ${col}${multi ? ` · ${multi.length} cursors` : ""}`;
   updateColorButton();
   highlightAtCursor();
   if (line !== cursorLine) {
@@ -2060,7 +2288,7 @@ function scheduleAutoFormat() {
 
 function autoFormatNow() {
   // Only while the user is in the editor, not mid-composition or with a selection.
-  if (!autoFormat || composing || document.activeElement !== source || completion) return;
+  if (!autoFormat || composing || document.activeElement !== source || completion || multi) return;
   if (source.selectionStart !== source.selectionEnd) return;
   const current = doc();
   const caret = selFrom();

@@ -183,7 +183,7 @@ export type Grid = string[][];
 export function layoutOf(map: SourceMap, node: MapNode): { layout: MapLayout; placed: boolean } | null {
   const placed = map.layouts.find((l) => l.rows.some((r) => r.cells.some((c) => c.id === node.id)));
   if (placed) return { layout: placed, placed: true };
-  const scope = map.layouts.find((l) => l.owner === node.parent);
+  const scope = map.layouts.find((l) => l.owner === node.layoutOwner);
   return scope ? { layout: scope, placed: false } : null;
 }
 

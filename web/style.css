@@ -1788,6 +1788,44 @@ select.ctx-input {
   border-left: 1px solid rgb(224 161 0 / 0.55);
 }
 
+/* Several cursors (box selection, added cursors): drawn over the editor. */
+.multi-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.multi-layer > div {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 22px;
+}
+
+.multi-sel {
+  background: rgb(224 161 0 / 0.25);
+}
+
+.multi-caret {
+  width: 2px;
+  margin-left: -1px;
+  background: var(--on-surface);
+  animation: multi-blink 1.06s steps(1) infinite;
+}
+
+@keyframes multi-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+#source.multi {
+  caret-color: transparent;
+}
+
 /* Settings */
 #settings-dialog h3 {
   margin: 14px 0 6px;
@@ -1815,6 +1853,16 @@ select.ctx-input {
   color: var(--on-surface);
   font: 500 12px var(--font-mono);
   cursor: pointer;
+}
+
+.box-select {
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface-low);
+  color: var(--on-surface);
+  font: 500 12px var(--font-mono);
 }
 
 .shortcut-key:hover {

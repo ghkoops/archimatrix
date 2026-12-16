@@ -300,6 +300,43 @@ exports[`renderSvg > renders example petri.am 1`] = `
 "
 `;
 
+exports[`renderSvg > renders example petri-lanes.am 1`] = `
+"<svg xmlns="http://www.w3.org/2000/svg" width="618" height="520" viewBox="0 0 618 520">
+<title>Web Server (lanes in one layout)</title>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text font-family="Helvetica, Arial, sans-serif" font-size="16" fill="#1f2328" text-anchor="start"><tspan x="24" y="40" xml:space="preserve"><tspan font-weight="bold">Web Server (lanes in one layout)</tspan></tspan></text>
+<g data-id="browser" class="am-lane"><text font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328" text-anchor="start"><tspan x="24" y="77.88" xml:space="preserve"><tspan font-weight="bold" font-style="italic">Web Browser</tspan></tspan></text><line x1="234" y1="55.2" x2="234" y2="507.7" stroke="#1f2328" stroke-width="1.2" stroke-dasharray="8 5"/></g>
+<g data-id="server" class="am-lane"><text font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328" text-anchor="start"><tspan x="321" y="77.88" xml:space="preserve"><tspan font-weight="bold" font-style="italic">Master Server</tspan></tspan></text><line x1="309" y1="298.45" x2="606" y2="298.45" stroke="#1f2328" stroke-width="1.2" stroke-dasharray="8 5"/></g>
+<g data-id="child" class="am-lane"><text font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#1f2328" text-anchor="start"><tspan x="321" y="321.13" xml:space="preserve"><tspan font-weight="bold" font-style="italic">Child Server</tspan></tspan></text></g>
+<g data-id="ready" class="am-place"><circle cx="84" cy="109.45" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/><circle cx="84" cy="109.45" r="4.68" fill="#1f2328"/></g>
+<g data-id="send" class="am-transition"><rect x="37.44" y="145.45" width="93.12" height="35" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="84" y="167.15" xml:space="preserve">send request</tspan></text></g>
+<g data-id="wait" class="am-place"><circle cx="84" cy="413.7" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/></g>
+<g data-id="render" class="am-transition"><rect x="40.68" y="460.7" width="86.64" height="35" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="84" y="482.4" xml:space="preserve">render page</tspan></text></g>
+<g data-id="req" class="am-place"><circle cx="384" cy="109.45" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/></g>
+<g data-id="mutex" class="am-place"><circle cx="534" cy="109.45" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/><circle cx="534" cy="109.45" r="4.68" fill="#1f2328"/><text font-family="Helvetica, Arial, sans-serif" font-size="11" fill="#1f2328" text-anchor="end"><tspan x="520" y="113.3" xml:space="preserve">mutex</tspan></text></g>
+<g data-id="accept" class="am-transition"><rect x="354" y="145.45" width="60" height="35" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="384" y="167.15" xml:space="preserve">accept</tspan></text></g>
+<g data-id="p1" class="am-place"><circle cx="384" cy="216.45" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/></g>
+<g data-id="receive" class="am-transition"><rect x="330.6" y="252.45" width="106.8" height="35" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="384" y="274.15" xml:space="preserve">receive request</tspan></text></g>
+<g data-id="c_start" class="am-place"><circle cx="384" cy="352.7" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/></g>
+<g data-id="c_work" class="am-transition"><rect x="342.12" y="388.7" width="83.76" height="50" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="384" y="405.4" xml:space="preserve">process</tspan></text><line x1="342.12" y1="413.7" x2="425.88" y2="413.7" stroke="#1f2328" stroke-width="1.5"/><text font-family="Helvetica, Arial, sans-serif" font-size="12" fill="#1f2328" text-anchor="middle"><tspan x="384" y="430.4" xml:space="preserve">return page</tspan></text></g>
+<g data-id="c_done" class="am-place"><circle cx="384" cy="478.2" r="8" fill="#ffffff" stroke="#1f2328" stroke-width="2.25"/></g>
+<g data-edge="0" class="am-edge" data-from="ready" data-to="send"><path d="M84 117.45 L84 137.1" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M84 145.45 L79 134.45 Q84 137.75 89 134.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="1" class="am-edge" data-from="send" data-to="req"><path d="M130.56 162.95 L245.28 162.95 Q253.28 162.95 253.28 154.95 L253.28 117.45 Q253.28 109.45 261.28 109.45 L367.65 109.45" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M376 109.45 L365 114.45 Q368.3 109.45 365 104.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="2" class="am-edge" data-from="req" data-to="accept"><path d="M384 117.45 L384 137.1" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M384 145.45 L379 134.45 Q384 137.75 389 134.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="3" class="am-edge" data-from="accept" data-to="p1"><path d="M384 180.45 L384 200.1" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M384 208.45 L379 197.45 Q384 200.75 389 197.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="4" class="am-edge" data-from="p1" data-to="receive"><path d="M384 224.45 L384 244.1" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M384 252.45 L379 241.45 Q384 244.75 389 241.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="5" class="am-edge" data-from="receive" data-to="c_start"><path d="M437.4 269.95 L451 269.95 Q459 269.95 459 277.95 L459 344.7 Q459 352.7 451 352.7 L400.35 352.7" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M392 352.7 L403 347.7 Q399.7 352.7 403 357.7 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="6" class="am-edge" data-from="c_start" data-to="c_work"><path d="M384 360.7 L384 380.35" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M384 388.7 L379 377.7 Q384 381 389 377.7 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="7" class="am-edge" data-from="c_work" data-to="c_done"><path d="M384 438.7 L384 461.85" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M384 470.2 L379 459.2 Q384 462.5 389 459.2 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="8" class="am-edge" data-from="mutex" data-to="accept"><path d="M534 117.45 L534 154.95 Q534 162.95 526 162.95 L422.35 162.95" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M414 162.95 L425 157.95 Q421.7 162.95 425 167.95 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="9" class="am-edge" data-from="send" data-to="wait"><path d="M84 180.45 L84 397.35" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M84 405.7 L79 394.7 Q84 398 89 394.7 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="10" class="am-edge" data-from="wait" data-to="render"><path d="M84 421.7 L84 452.35" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M84 460.7 L79 449.7 Q84 453 89 449.7 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="11" class="am-edge" data-from="render" data-to="ready"><path d="M40.68 478.2 L20 478.2 Q12 478.2 12 470.2 L12 117.45 Q12 109.45 20 109.45 L67.65 109.45" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M76 109.45 L65 114.45 Q68.3 109.45 65 104.45 Z" fill="#1f2328" stroke="none"/></g>
+<g data-edge="12" class="am-edge" data-from="c_done" data-to="render"><path d="M376 478.2 L135.67 478.2" fill="none" stroke="#1f2328" stroke-width="1"/><path d="M127.32 478.2 L138.32 473.2 Q135.02 478.2 138.32 483.2 Z" fill="#1f2328" stroke="none"/></g>
+</svg>
+"
+`;
+
 exports[`renderSvg > renders example states.am 1`] = `
 "<svg xmlns="http://www.w3.org/2000/svg" width="788" height="282" viewBox="0 0 788 282">
 <title>Order Lifecycle</title>

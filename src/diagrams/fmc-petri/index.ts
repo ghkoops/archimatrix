@@ -61,6 +61,8 @@ export const fmcPetri: DiagramType = {
         }
       }
       if (node.kind === "nop" && node.children.length) out.push(error(`A NOP cannot contain other nodes ("${node.id}")`, node.loc));
+      // A lane that groups nodes of the layout around it holds nodes, not lanes.
+      if (node.kind === "lane" && node.parent?.group) out.push(error(`Lane "${node.id}" is inside lane "${node.parent.id}", whose nodes are placed in the layout around it; lanes can't nest there`, node.idLoc));
       for (const a of node.attrs) {
         if (a.key === "capacity" && !leafPlace) out.push(warning(`"capacity" only applies to places`, a.loc));
         if (a.key === "weight") out.push(warning(`"weight" applies to arcs`, a.loc));
@@ -299,19 +301,29 @@ function laneParts(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLin
 
   const siblings = (node.parent?.children ?? ctx.model.children).filter((c) => c.kind === "lane" && c !== node);
   const boxes = siblings.map((c) => ctx.layout.boxes.get(c.id)).filter((b): b is Box => !!b);
+  const dash = s.strokeDasharray ?? "8 5";
   const line = (x1: number, y1: number, x2: number, y2: number) =>
-    `<line${attrs({ x1: n(x1), y1: n(y1), x2: n(x2), y2: n(y2), stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": "8 5" })}/>`;
+    `<line${attrs({ x1: n(x1), y1: n(y1), x2: n(x2), y2: n(y2), stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dash === "none" ? undefined : dash })}/>`;
   const overlapY = (b: Box) => Math.min(box.y + box.h, b.y + b.h) - Math.max(box.y, b.y) > 1;
   const overlapX = (b: Box) => Math.min(box.x + box.w, b.x + b.w) - Math.max(box.x, b.x) > 1;
-  const right = boxes.filter((b) => b.x >= box.x + box.w && overlapY(b)).sort((a, b) => a.x - b.x)[0];
-  if (right) {
-    const x = (box.x + box.w + right.x) / 2;
-    out.push(line(x, Math.min(box.y, right.y), x, Math.max(box.y + box.h, right.y + right.h)));
-  }
-  const below = boxes.filter((b) => b.y >= box.y + box.h && overlapX(b)).sort((a, b) => a.y - b.y)[0];
-  if (below) {
-    const y = (box.y + box.h + below.y) / 2;
-    out.push(line(Math.min(box.x, below.x), y, Math.max(box.x + box.w, below.x + below.w), y));
+  // The nearest lane on each side (a divider goes in the middle of the gap to it).
+  const facing = {
+    right: boxes.filter((b) => b.x >= box.x + box.w - 0.5 && overlapY(b)).sort((a, b) => a.x - b.x)[0],
+    bottom: boxes.filter((b) => b.y >= box.y + box.h - 0.5 && overlapX(b)).sort((a, b) => a.y - b.y)[0],
+    left: boxes.filter((b) => b.x + b.w <= box.x + 0.5 && overlapY(b)).sort((a, b) => b.x + b.w - (a.x + a.w))[0],
+    top: boxes.filter((b) => b.y + b.h <= box.y + 0.5 && overlapX(b)).sort((a, b) => b.y + b.h - (a.y + a.h))[0],
+  };
+  // Default: toward the lanes on the right and below (each divider drawn once); `border`: the sides named.
+  const sides = s.border ?? (["right", "bottom"] as const).filter((side) => facing[side]);
+  for (const side of sides) {
+    const o = facing[side];
+    if (side === "right" || side === "left") {
+      const x = side === "right" ? (o ? (box.x + box.w + o.x) / 2 : box.x + box.w) : o ? (o.x + o.w + box.x) / 2 : box.x;
+      out.push(line(x, o ? Math.min(box.y, o.y) : box.y, x, o ? Math.max(box.y + box.h, o.y + o.h) : box.y + box.h));
+    } else {
+      const y = side === "bottom" ? (o ? (box.y + box.h + o.y) / 2 : box.y + box.h) : o ? (o.y + o.h + box.y) / 2 : box.y;
+      out.push(line(o ? Math.min(box.x, o.x) : box.x, y, o ? Math.max(box.x + box.w, o.x + o.w) : box.x + box.w, y));
+    }
   }
   return out;
 }
