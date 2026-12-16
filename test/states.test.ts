@@ -132,9 +132,32 @@ describe("fmc-state", () => {
     expect(circle.w).toBe(50);
   });
 
+  it("moves into the empty cells beside it to center / middle on a taller or wider node", () => {
+    // `a` sits in row 0 only; the cell below it is empty, so it can center on `run` (rows 0–1).
+    const src =
+      `diagram fmc-state\n${sizing}layout {\n  a run\n  . run\n  x .\n}\n` + `state a { start: true; align-middle: run }\nstate run\nstate x\na -> run\n`;
+    expect(compile(src).diagnostics).toEqual([]);
+    const { layout } = routed(src);
+    const a = layout.boxes.get("a")!;
+    const run = layout.boxes.get("run")!;
+    expect(a.y + a.h / 2).toBe(run.y + run.h / 2);
+    expect(a.h).toBe(50); // keeps its own size
+    // A taken cell below stops it: `a` cannot reach the middle of `run` then.
+    const blocked = src.replace("  . run\n", "  y run\n") + "state y\n";
+    expect(warnings(blocked)).toEqual([expect.stringContaining('cannot center on "run"')]);
+  });
+
   it("warns when the center lies outside the cell area", () => {
     const src = `diagram fmc-state\n${sizing}layout {\n  a b\n}\nstate a { start: true }\nstate b { align: a center }\na -> b\n`;
     expect(warnings(src)).toEqual([expect.stringContaining('cannot center on "a"')]);
+  });
+
+  it("keeps variant to block diagrams", () => {
+    const msg = expect.stringContaining('"variant" (dashed outline: structure variance) only exists in block diagrams');
+    expect(errors(`diagram fmc-state\nstate a variant { start: true }\n`)).toEqual([msg]);
+    expect(errors(`diagram fmc-er\nentity a variant\n`)).toEqual([msg]);
+    expect(errors(`diagram fmc-petri\nplace p variant\n`)).toEqual([msg]);
+    expect(errors(`diagram fmc-block\nstorage s variant\n`)).toEqual([]);
   });
 
   it("still rejects self-loops in block diagrams", () => {

@@ -38,10 +38,9 @@ export const fmcPetri: DiagramType = {
       const subnet = (node.kind === "transition" || node.kind === "place") && node.children.length > 0;
       for (const f of node.flags) {
         const ok =
-          f === "variant" ||
           ((f === "marked" || f === "stack" || f === "return") && leafPlace) ||
           (f === "stacked" && (subnet || node.kind === "lane"));
-        if (!ok) out.push(error(`"${f}" is not available on ${describe(node)}`, node.idLoc));
+        if (!ok) out.push(error(f === "variant" ? `"variant" (dashed outline: structure variance) only exists in block diagrams (diagram fmc-block)` : `"${f}" is not available on ${describe(node)}`, node.idLoc));
       }
       if (node.flags.includes("stack") && node.flags.includes("return")) {
         out.push(error(`A place is either a stack place or a return place`, node.idLoc));
@@ -113,7 +112,6 @@ export const fmcPetri: DiagramType = {
   renderNode(ctx: RenderContext, node: ModelNode, box: Box): string {
     const s = ctx.layout.styles.get(node.id)!;
     const lines = ctx.layout.labels.get(node.id) ?? wrapRich(node.label, Infinity, s, ctx.measure);
-    const dash = node.flags.includes("variant") ? "6 4" : undefined;
     const parts: string[] = [];
     const cls = `am-${node.kind}`;
 
@@ -127,7 +125,7 @@ export const fmcPetri: DiagramType = {
       const rx = ctx.layout.radii.get(node.id) ?? 0;
       const fill = s.fill === ctx.theme.styles.transition?.fill || s.fill === "#ffffff" ? SUBNET_FILL : s.fill;
       const rect = (b: Box) =>
-        `<rect${attrs({ x: b.x, y: b.y, width: b.w, height: b.h, rx: rx || undefined })}${shapeAttrs({ ...s, fill }, { "stroke-dasharray": dash })}/>`;
+        `<rect${attrs({ x: b.x, y: b.y, width: b.w, height: b.h, rx: rx || undefined })}${shapeAttrs({ ...s, fill })}/>`;
       if (node.flags.includes("stacked")) parts.push(rect({ ...box, x: box.x + STACK, y: box.y - STACK }));
       parts.push(rect(box));
       const pl = labelPlacement(node, s);
@@ -143,7 +141,7 @@ export const fmcPetri: DiagramType = {
       const r = box.w / 2;
       const cx = box.x + r;
       const cy = box.y + r;
-      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`);
+      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s)}/>`);
       // Infinite capacity: double circle.
       if (s.capacity === "inf") parts.push(`<circle${attrs({ cx, cy, r: r - 3.5, fill: "none", stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`);
       // Token: a large dot with a thin white ring between it and the outline.
@@ -167,13 +165,13 @@ export const fmcPetri: DiagramType = {
     }
 
     if (node.kind === "nop") {
-      parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`);
+      parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s)}/>`);
       parts.push(...besideLabel(ctx, node, box, lines, s));
       return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
     }
 
     // Transition; several labels: a compact sequence of transitions directly on top of each other.
-    parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`);
+    parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s)}/>`);
     if (node.sequence) {
       const rows = sequenceRows(node.sequence, box.w - DEFAULTS.labelPadX * 2, s, ctx.measure);
       const total = rows.reduce((a, r) => a + r.h, 0);

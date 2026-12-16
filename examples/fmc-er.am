@@ -15,7 +15,7 @@ layout {
 }
 
 // ---------------------------------------------------------------- entity sets
-// entity <id> ["Name"] [structure] [variant] [.class …] [{ … }]
+// entity <id> ["Name"] [structure] [.class …] [{ … }]
 template address() {
   attribute "street"
   attribute "city"
@@ -30,7 +30,7 @@ entity order     "Order"
 entity private   "Private Customer"
 entity business  "Business Customer"
 entity warehouse "Warehouse" { shape: circle }
-entity license   "License" variant              // dashed outline
+entity license   "License"
 entity bank      "Bank"
 
 // Structure entity set (dashed outline) around entity sets and relations.

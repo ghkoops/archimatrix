@@ -1,0 +1,179 @@
+import { describe as group, expect, it } from "vitest";
+import { parse } from "../src/index.js";
+import {
+  applyEdits,
+  cellsOf,
+  deleteNode,
+  duplicateNode,
+  layoutOf,
+  moveInGrid,
+  resizeInGrid,
+  readGrid,
+  setAttr,
+  setLabel,
+  trimGrid,
+  writeGrid,
+} from "../web/src/edit.js";
+import { describe } from "../web/src/sourcemap.js";
+
+const SRC = `diagram fmc-block "T"
+layout {
+  a1  .  s1
+  a2  .  s2
+}
+agent a1 "A"
+agent a2
+storage s1 "S" { fill: #eee }
+storage s2 "S2" {
+  stroke: red
+}
+a1 <- s1 "read"
+a2 -> s2
+style s1 { color: blue }
+`;
+
+const map = (text: string) => describe(text).map!;
+const node = (text: string, id: string) => map(text).nodes.find((n) => n.id === id)!;
+const decl = (text: string, id: string) => {
+  const n = node(text, id);
+  return { from: n.idEnd, end: n.end, attrs: n.attrs };
+};
+const parses = (text: string) => expect(parse(text).diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+
+group("context menu edits", () => {
+  it("sets, replaces and removes a label", () => {
+    const n = node(SRC, "a2");
+    const added = applyEdits(SRC, setLabel(SRC, n.idEnd, 'Say "hi"'));
+    expect(added).toContain('agent a2 "Say \\"hi\\""\n');
+    parses(added);
+    const replaced = applyEdits(SRC, setLabel(SRC, node(SRC, "a1").idEnd, "B\\nC"));
+    expect(replaced).toContain('agent a1 "B\\nC"\n');
+    const removed = applyEdits(SRC, setLabel(SRC, node(SRC, "a1").idEnd, null));
+    expect(removed).toContain("agent a1\n");
+    const empty = applyEdits(SRC, setLabel(SRC, node(SRC, "a2").idEnd, ""));
+    expect(empty).toContain('agent a2 ""\n');
+    parses(empty);
+  });
+
+  it("sets attributes inline, in a block, and in a new block; removes them", () => {
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "s1"), "fill", "#abc"))).toContain('storage s1 "S" { fill: #abc }');
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "s1"), "stroke", "red"))).toContain('storage s1 "S" { fill: #eee; stroke: red }');
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "a1"), "fill", "#fff"))).toContain('agent a1 "A" { fill: #fff }');
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "s2"), "fill", "#fff"))).toContain('storage s2 "S2" {\n  stroke: red\n  fill: #fff\n}');
+    // Removing the only attribute drops the block.
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "s1"), "fill", null))).toContain('storage s1 "S"\n');
+    expect(applyEdits(SRC, setAttr(SRC, decl(SRC, "s2"), "stroke", null))).toContain('storage s2 "S2"\na1');
+    // Edges: the block follows the label.
+    const e = map(SRC).edges[0]!;
+    const out = applyEdits(SRC, setAttr(SRC, { from: e.after, end: e.end, attrs: e.attrs }, "stroke", "red"));
+    expect(out).toContain('a1 <- s1 "read" { stroke: red }');
+    parses(out);
+  });
+
+  it("moves a node in its layout matrix, swaps single cells, grows the matrix", () => {
+    const m = map(SRC);
+    const { layout } = layoutOf(m, node(SRC, "s1"))!;
+    const grid = readGrid(SRC, layout);
+    expect(grid).toEqual([
+      ["a1", ".", "s1"],
+      ["a2", ".", "s2"],
+    ]);
+    const moved = moveInGrid(grid, cellsOf(layout, "s1"), "s1", [0, 1]);
+    expect(moved).toEqual([
+      ["a1", "s1", "."],
+      ["a2", ".", "s2"],
+    ]);
+    expect(moveInGrid(grid, cellsOf(layout, "s1"), "s1", [1, 2])).toEqual([
+      ["a1", ".", "s2"],
+      ["a2", ".", "s1"],
+    ]);
+    const grown = moveInGrid(grid, cellsOf(layout, "s1"), "s1", [2, 3]) as string[][];
+    const text = applyEdits(SRC, writeGrid(SRC, layout, trimGrid(grown, 2, 3)));
+    expect(text).toContain("layout {\n  a1  .  .   .\n  a2  .  s2  .\n  .   .  .   s1\n}");
+    parses(text);
+    // Moving back trims what was added.
+    expect(trimGrid(moveInGrid(grown, [[2, 3]], "s1", [0, 2]) as string[][], 2, 3)).toEqual(grid);
+  });
+
+  it("resizes a node: grows over empty cells, shrinks, refuses taken cells", () => {
+    const { layout } = layoutOf(map(SRC), node(SRC, "s1"))!;
+    const grid = readGrid(SRC, layout);
+    const grown = resizeInGrid(grid, cellsOf(layout, "s1"), "s1", [0, 1], [0, 2]) as string[][];
+    expect(grown).toEqual([
+      ["a1", "s1", "s1"],
+      ["a2", ".", "s2"],
+    ]);
+    // Shrink back to the right cell (corners in any order).
+    const g2 = [
+      ["a1", "s1", "s1"],
+      ["a2", ".", "s2"],
+    ];
+    expect(
+      resizeInGrid(
+        g2,
+        [
+          [0, 1],
+          [0, 2],
+        ],
+        "s1",
+        [0, 2],
+        [0, 2],
+      ),
+    ).toEqual(grid);
+    // Down into a new row.
+    // Down into a new row: the grid grows.
+    expect(resizeInGrid(grid, cellsOf(layout, "s1"), "s1", [0, 1], [2, 1])).toEqual([
+      ["a1", "s1", "."],
+      ["a2", "s1", "s2"],
+      [".", "s1", "."],
+    ]);
+    expect(resizeInGrid(grid, cellsOf(layout, "s1"), "s1", [0, 2], [1, 2])).toBe('The cell is taken by "s2"');
+    const text = applyEdits(SRC, writeGrid(SRC, layout, grown));
+    expect(text).toContain("layout {\n  a1  s1  s1\n  a2  .   s2\n}");
+    parses(text);
+  });
+
+  it("refuses a cell taken by a spanning node", () => {
+    const src = SRC.replace("a1  .  s1", "a1  a1  s1");
+    const { layout } = layoutOf(map(src), node(src, "s1"))!;
+    expect(moveInGrid(readGrid(src, layout), cellsOf(layout, "s1"), "s1", [0, 1])).toBe('The cell is taken by "a1"');
+  });
+
+  it("deletes a node with its edges, layout cell and style rule", () => {
+    const out = applyEdits(SRC, deleteNode(SRC, map(SRC), "s1"));
+    expect(out).not.toMatch(/\bs1\b/);
+    expect(out).toContain("layout {\n  a1  .  .\n  a2  .  s2\n}");
+    parses(out);
+  });
+
+  it("duplicates a node into a free cell with a fresh id", () => {
+    const dup = duplicateNode(SRC, map(SRC), "a1")!;
+    expect(dup.id).toBe("a3");
+    const out = applyEdits(SRC, dup.edits);
+    expect(out).toContain('agent a1 "A"\nagent a3 "A"\n');
+    expect(out).toContain("layout {\n  a1  a3  s1\n  a2  .   s2\n}");
+    parses(out);
+  });
+
+  it("duplicates a compound node with fresh ids inside", () => {
+    const src = `diagram fmc-block "T"
+layout {
+  b
+}
+agent b "B" {
+  layout {
+    w  q
+  }
+  agent w "W" { fill: #abcdef }
+  storage q "Q"
+  w -> q #wq
+}
+`;
+    const dup = duplicateNode(src, map(src), "b")!;
+    const out = applyEdits(src, dup.edits);
+    expect(out).toContain('agent b_2 "B" {\n  layout {\n    w_2  q_2\n  }\n  agent w_2 "W" { fill: #abcdef }\n  storage q_2 "Q"\n  w_2 -> q_2 #wq_2\n}');
+    expect(out).toContain("layout {\n  b  b_2\n}");
+    parses(out);
+    expect(describe(out).map!.nodes.map((n) => n.id)).toEqual(expect.arrayContaining(["b_2", "w_2", "q_2"]));
+  });
+});

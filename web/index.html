@@ -37,6 +37,10 @@
       <symbol id="i-pan" viewBox="0 0 24 24"><path fill="currentColor" d="M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z"/></symbol>
       <symbol id="i-expand-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></g></symbol>
       <symbol id="i-collapse-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10h-6V4M4 14h6v6M14 10l6.5-6.5M10 14l-6.5 6.5"/></g></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+      <symbol id="i-palette" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></symbol>
+      <symbol id="i-grid" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3v18h18V3H3zm8 16H5v-6h6v6zm0-8H5V5h6v6zm8 8h-6v-6h6v6zm0-8h-6V5h6v6z"/></symbol>
+      <symbol id="i-delete" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
     </svg>
 
@@ -169,6 +173,20 @@
 
           <div role="tabpanel" id="panel-preview" class="canvas" aria-labelledby="tab-preview">
             <div id="preview" class="artboard"></div>
+            <!-- Context menu of the clicked node or edge: edits its declaration in the source. -->
+            <div id="ctx" role="toolbar" aria-label="Element actions" hidden>
+              <span id="ctx-id" class="ctx-id"></span>
+              <button type="button" data-act="label"><svg class="icon"><use href="#i-edit" /></svg><span>Label</span></button>
+              <button type="button" data-act="move" data-for="node"><svg class="icon"><use href="#i-pan" /></svg><span>Move</span></button>
+              <button type="button" data-act="style"><svg class="icon"><use href="#i-palette" /></svg><span>Style</span></button>
+              <span class="ctx-sep" aria-hidden="true"></span>
+              <button type="button" data-act="def" title="Select the declaration in the source"><svg class="icon"><use href="#i-code" /></svg><span>Def</span></button>
+              <button type="button" data-act="layout" data-for="node" title="Select its cell in the layout matrix"><svg class="icon"><use href="#i-grid" /></svg><span>Layout</span></button>
+              <span class="ctx-sep" aria-hidden="true"></span>
+              <button type="button" data-act="duplicate" data-for="node" class="icon-only" aria-label="Duplicate" title="Duplicate"><svg class="icon"><use href="#i-copy" /></svg></button>
+              <button type="button" data-act="delete" class="icon-only danger" aria-label="Delete" title="Delete (with its edges and layout cells)"><svg class="icon"><use href="#i-delete" /></svg></button>
+            </div>
+            <div id="ctx-pop" hidden></div>
           </div>
           <div role="tabpanel" id="panel-ascii" class="canvas" aria-labelledby="tab-ascii" hidden>
             <pre id="ascii" class="artboard"></pre>

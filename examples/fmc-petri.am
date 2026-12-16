@@ -72,7 +72,7 @@ lane workers "Worker" stacked {
     nop        start
     place      c
     transition fast   "cached"
-    transition slow   "compute" variant  // dashed outline
+    transition slow   "compute"
     place      merged
     nop        end
     start  -> c

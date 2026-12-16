@@ -64,14 +64,14 @@ const KINDS: Record<string, { types: DiagramType[]; detail: string; doc: string;
   state: {
     types: ["fmc-state"],
     detail: "state (rounded box or circle)",
-    doc: 'state <id> ["Label"] [variant] [.class] [{ shape: circle; start: true }]\nA block with states and a layout makes sub-states.',
-    flags: ["variant"],
+    doc: 'state <id> ["Label"] [.class] [{ shape: circle; start: true }]\nA block with states and a layout makes sub-states.',
+    flags: [],
   },
   entity: {
     types: ["fmc-er"],
     detail: "entity set",
-    doc: 'entity <id> ["Name"] [structure] [variant] [{ attribute "A1" … }]\nNested entity sets partition it into subsets.',
-    flags: ["structure", "variant"],
+    doc: 'entity <id> ["Name"] [structure] [{ attribute "A1" … }]\nNested entity sets partition it into subsets.',
+    flags: ["structure"],
   },
   relation: {
     types: ["fmc-er"],
@@ -83,13 +83,13 @@ const KINDS: Record<string, { types: DiagramType[]; detail: string; doc: string;
     types: ["fmc-petri"],
     detail: "place (small circle)",
     doc: 'place <id> ["Annotation"] [marked] [stack|return] [{ capacity: 5|inf }]\nA block with a layout makes a place-bordered subnet.',
-    flags: ["marked", "stack", "return", "stacked", "variant"],
+    flags: ["marked", "stack", "return", "stacked"],
   },
   transition: {
     types: ["fmc-petri"],
     detail: "transition (rectangle)",
     doc: 'transition <id> "Label" ["T2" …]\nSeveral labels: a compact sequence ("..." = ⋮). Spanning columns: a bar. A block with a layout: a subnet.',
-    flags: ["stacked", "variant"],
+    flags: ["stacked"],
   },
   nop: { types: ["fmc-petri"], detail: "NOP (small empty bar)", doc: "nop <id>\nA transition that does nothing (fork, join).", flags: [] },
   lane: {

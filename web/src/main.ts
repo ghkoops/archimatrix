@@ -1,6 +1,24 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
 import { complete, filter, type Completion, type CompletionResult } from "./complete.js";
+import {
+  applyEdits,
+  attrValue,
+  cellsOf,
+  deleteEdge,
+  deleteNode,
+  duplicateNode,
+  labelAt,
+  layoutOf,
+  moveInGrid,
+  readGrid,
+  resizeInGrid,
+  setAttr,
+  setLabel,
+  trimGrid,
+  writeGrid,
+  type Edit,
+} from "./edit.js";
 import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
 
 /**
@@ -94,6 +112,7 @@ function finished(r: RenderResult) {
 function show(r: RenderResult) {
   if (r.svg) {
     preview.innerHTML = r.svg;
+    addEdgeHitAreas();
     preview.classList.remove("stale");
     views.preview.contentChanged();
   } else {
@@ -102,6 +121,7 @@ function show(r: RenderResult) {
   }
   showDiagnostics(r.text, r.diagnostics);
   highlightAtCursor();
+  refreshContext();
   if (r.ascii !== null || !r.svg) {
     ascii.textContent = r.ascii ?? "(fix the errors to see the ASCII art)";
     views.ascii.contentChanged();
@@ -530,6 +550,17 @@ window.addEventListener("resize", () => completion && placeCompletion());
 
 // ------------------------------------------------------------------ source <-> diagram
 
+/** Set by a click on empty canvas: nothing is highlighted until the editor's cursor moves. */
+let deselected = false;
+
+/** Clear the diagram's selection (menu, highlight) and the editor's text selection. */
+function deselectAll() {
+  closeContext();
+  deselected = true;
+  if (source.selectionStart !== source.selectionEnd) source.setSelectionRange(source.selectionEnd, source.selectionEnd);
+  highlightAtCursor();
+}
+
 /** Elements of the diagram highlighted for the cursor position. */
 let highlighted: Element[] = [];
 
@@ -552,7 +583,7 @@ function highlightAtCursor() {
   for (const el of highlighted) el.classList.remove("am-hl");
   highlighted = [];
   const map = currentMap();
-  if (!map) return;
+  if (!map || deselected) return;
   const a = source.selectionStart;
   const b = source.selectionEnd;
   const touches = (r: Span) => (a === b ? r.start <= a && a <= r.end : r.start < b && r.end > a);
@@ -579,11 +610,47 @@ function highlightAtCursor() {
   for (const el of highlighted) el.classList.add("am-hl");
 }
 
+/** Width (screen pixels) of the invisible band around an edge line that takes clicks. */
+const EDGE_HIT_PX = 14;
+
+/**
+ * Edge lines are thin: give each one an invisible, wider copy (only in the preview, not in
+ * exports) so a click near the line selects the edge, not just a click on its label.
+ */
+function addEdgeHitAreas() {
+  for (const g of preview.querySelectorAll("svg [data-edge]")) {
+    const lines = [...g.querySelectorAll("path, line, polyline")].filter((el) => el.getAttribute("fill") === "none" || el.tagName !== "path");
+    for (const el of lines.reverse()) {
+      const hit = el.cloneNode(false) as SVGElement;
+      for (const a of ["stroke", "stroke-dasharray", "marker-start", "marker-end", "style", "class"]) hit.removeAttribute(a);
+      hit.setAttribute("class", "am-hit");
+      hit.setAttribute("aria-hidden", "true");
+      g.prepend(hit);
+    }
+  }
+}
+
+/**
+ * The node or edge a click at (x, y) means. The band around an edge line reaches a little
+ * into the nodes it joins: there the node wins (a click on its border selects it).
+ */
+function pickTarget(target: EventTarget | null, x: number, y: number): Element | null {
+  const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
+  if (!el || !(target as Element).classList.contains("am-hit")) return el;
+  const ends = new Set([el.getAttribute("data-from"), el.getAttribute("data-to")]);
+  const node = document
+    .elementsFromPoint(x, y)
+    .map((e) => e.closest("[data-id]"))
+    .find((n) => n && ends.has(n.getAttribute("data-id")));
+  return node ?? el;
+}
+
 /** Select the declaration of the clicked node or edge in the editor. */
 function revealInSource(target: EventTarget | null) {
   const map = currentMap();
   const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
   if (!map || !el || !preview.contains(el)) return;
+  deselected = false;
   let range: [number, number] | null = null;
   if (el.hasAttribute("data-edge")) {
     const e = map.edges[Number(el.getAttribute("data-edge"))];
@@ -603,6 +670,450 @@ function revealInSource(target: EventTarget | null) {
   }
   updateCursor();
 }
+
+// ------------------------------------------------------------------ diagram context menu
+
+const ctxBar = $("ctx");
+const ctxPop = $("ctx-pop");
+const ctxId = $("ctx-id");
+const panelPreview = $("panel-preview");
+
+/** The element the menu belongs to: a node (by id) or an edge (by index in the model). */
+type CtxTarget = { kind: "node"; id: string } | { kind: "edge"; index: number };
+let ctx: CtxTarget | null = null;
+let ctxPanel: "label" | "move" | "style" | null = null;
+/** The Move panel's mode, and the first corner picked in Resize mode. */
+let moveMode: "move" | "resize" = "move";
+let resizeCorner: [number, number] | null = null;
+/** Set while the menu writes to the editor (no autocompletion for those inputs). */
+let menuEditing = false;
+
+const ctxSelector = (t: CtxTarget) => (t.kind === "node" ? `[data-id="${CSS.escape(t.id)}"]` : `[data-edge="${t.index}"]`);
+
+function openContext(target: EventTarget | null) {
+  const el = target instanceof Element ? target.closest("[data-id], [data-edge]") : null;
+  if (!el || !preview.contains(el)) return closeContext();
+  const t: CtxTarget = el.hasAttribute("data-edge")
+    ? { kind: "edge", index: Number(el.getAttribute("data-edge")) }
+    : { kind: "node", id: el.getAttribute("data-id")! };
+  const same = ctx && ctx.kind === t.kind && ctxSelector(ctx) === ctxSelector(t);
+  ctx = t;
+  if (!same) {
+    ctxPanel = null;
+    resizeCorner = null;
+  }
+  refreshContext();
+}
+
+function closeContext() {
+  ctx = null;
+  ctxPanel = null;
+  ctxBar.hidden = ctxPop.hidden = true;
+  for (const el of preview.querySelectorAll(".am-sel")) el.classList.remove("am-sel");
+}
+
+/** The menu target's entries in the current source map. */
+function ctxInfo() {
+  const map = currentMap();
+  if (!map || !ctx) return null;
+  if (ctx.kind === "node") {
+    const id = ctx.id;
+    const node = map.nodes.find((n) => n.id === id);
+    return node ? { map, node, edge: null } : null;
+  }
+  const edge = map.edges[ctx.index];
+  return edge ? { map, node: null, edge } : null;
+}
+
+/** After a render or an edit: update the bar (or close it when its element is gone). */
+function refreshContext() {
+  if (!ctx) return;
+  const info = ctxInfo();
+  if (!info) {
+    // The source changed and has not been rendered yet: keep the menu where it is.
+    if (latest?.text !== source.value) return;
+    return closeContext();
+  }
+  const { node, edge, map } = info;
+  const template = node && source.value.slice(node.idStart, node.idEnd) !== node.id;
+  ctxId.textContent = node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
+  ctxId.title = template ? "Declared in a template: edits change every instance" : "";
+  const where = node ? layoutOf(map, node) : null;
+  for (const b of ctxBar.querySelectorAll<HTMLButtonElement>("button")) {
+    const act = b.dataset.act!;
+    b.hidden = (b.dataset.for === "node" && !node) || (act === "label" && !!edge?.partition) || (act === "style" && !!edge?.partition);
+    b.disabled = (act === "move" && !where) || (act === "layout" && !where?.placed);
+    b.classList.toggle("active", act === ctxPanel);
+    if (act === "move") b.title = where ? "Move it in the layout matrix" : "No layout matrix in its scope";
+  }
+  for (const el of preview.querySelectorAll(".am-sel")) el.classList.remove("am-sel");
+  for (const el of preview.querySelectorAll(ctxSelector(ctx))) el.classList.add("am-sel");
+  ctxBar.hidden = false;
+  renderPanel();
+  placeContext();
+}
+
+/** Keep the bar above its element (below it near the top), inside the canvas. */
+function placeContext() {
+  if (!ctx || ctxBar.hidden) return;
+  const el = preview.querySelector(ctxSelector(ctx));
+  if (!el || panelPreview.hidden) {
+    ctxBar.style.visibility = ctxPop.style.visibility = "hidden";
+    return;
+  }
+  ctxBar.style.visibility = ctxPop.style.visibility = "";
+  const p = panelPreview.getBoundingClientRect();
+  const r = el.getBoundingClientRect();
+  const w = ctxBar.offsetWidth;
+  const h = ctxBar.offsetHeight;
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const left = clamp(r.left - p.left + r.width / 2 - w / 2, 8, p.width - w - 8);
+  let top = r.top - p.top - h - 10;
+  if (top < 8) top = Math.min(r.bottom - p.top + 10, p.height - h - 8);
+  ctxBar.style.left = `${left}px`;
+  ctxBar.style.top = `${Math.max(8, top)}px`;
+  if (!ctxPop.hidden) {
+    const btn = ctxBar.querySelector<HTMLElement>(`[data-act="${ctxPanel}"]`);
+    const pw = ctxPop.offsetWidth;
+    const below = Math.max(8, top) + h + 8;
+    const anchor = btn ? left + btn.offsetLeft : left;
+    ctxPop.style.left = `${clamp(anchor, 8, p.width - pw - 8)}px`;
+    ctxPop.style.top = `${below}px`;
+    ctxPop.style.maxHeight = `${Math.max(120, p.height - below - 8)}px`;
+  }
+}
+
+/** Replace the source with the edits applied, as one undo step, keeping the scroll position. */
+function applySourceEdits(edits: Edit[]): boolean {
+  const before = source.value;
+  let after: string;
+  try {
+    after = applyEdits(before, edits);
+  } catch {
+    toast("Could not apply the change", "error");
+    return false;
+  }
+  if (after === before) return false;
+  let p = 0;
+  while (p < before.length && p < after.length && before[p] === after[p]) p++;
+  let s = 0;
+  while (s < before.length - p && s < after.length - p && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
+  const insert = after.slice(p, after.length - s);
+  const scroll = source.scrollTop;
+  menuEditing = true;
+  source.focus({ preventScroll: true });
+  source.setSelectionRange(p, before.length - s);
+  if (!document.execCommand(insert ? "insertText" : "delete", false, insert)) {
+    source.setRangeText(insert, p, before.length - s, "end");
+    source.dispatchEvent(new Event("input"));
+  }
+  menuEditing = false;
+  source.scrollTop = scroll;
+  return true;
+}
+
+/** Select [start, end) in the editor and scroll it into view. */
+function selectInSource(start: number, end: number) {
+  source.focus({ preventScroll: true });
+  source.setSelectionRange(start, end);
+  const line = source.value.slice(0, start).split("\n").length - 1;
+  const top = line * LINE_HEIGHT;
+  if (top < source.scrollTop || top > source.scrollTop + source.clientHeight - 2 * LINE_HEIGHT) {
+    source.scrollTop = Math.max(0, top - source.clientHeight / 2);
+  }
+  updateCursor();
+}
+
+function runAction(act: string) {
+  const info = ctxInfo();
+  if (!info || !ctx) return;
+  const { map, node, edge } = info;
+  const text = source.value;
+  switch (act) {
+    case "label":
+    case "move":
+    case "style":
+      ctxPanel = ctxPanel === act ? null : act;
+      return refreshContext();
+    case "def":
+      ctxPanel = null;
+      refreshContext();
+      return node ? selectInSource(node.start, node.end) : selectInSource(edge!.start, edge!.end);
+    case "layout": {
+      const where = node && layoutOf(map, node);
+      if (!where?.placed) return;
+      const cells = where.layout.rows.flatMap((r) => r.cells).filter((c) => c.id === node!.id);
+      ctxPanel = null;
+      refreshContext();
+      return selectInSource(cells[0]!.start, cells[0]!.end);
+    }
+    case "duplicate": {
+      const dup = node && duplicateNode(text, map, node.id);
+      if (!dup || !applySourceEdits(dup.edits)) return;
+      toast(`Duplicated "${node!.id}" as "${dup.id}"`);
+      ctx = { kind: "node", id: dup.id };
+      ctxPanel = null;
+      return;
+    }
+    case "delete": {
+      const name = node ? `"${node.id}"` : edge!.partition ? "the partition" : "the edge";
+      if (!applySourceEdits(node ? deleteNode(text, map, node.id) : deleteEdge(text, edge!))) return;
+      closeContext();
+      toast(`Deleted ${name} (Ctrl+Z restores it)`);
+    }
+  }
+}
+
+/** The open panel (label, move or style) for the current target. */
+function renderPanel() {
+  const info = ctxInfo();
+  if (!info || !ctxPanel) {
+    ctxPop.hidden = true;
+    return;
+  }
+  const keepFocus = ctxPop.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+  ctxPop.hidden = false;
+  ctxPop.dataset.panel = ctxPanel;
+  const { map, node, edge } = info;
+  const text = source.value;
+  const name = node ? node.id : "edge";
+  if (ctxPanel === "label") {
+    const after = node ? node.idEnd : edge!.after;
+    const cur = labelAt(text, after);
+    // A node without a label string shows its id: start from that. Empty writes `""` (no text);
+    // "Use id" removes the string again. Edges have no fallback: empty removes the label.
+    const initial = cur ? cur.raw : node ? source.value.slice(node.idStart, node.idEnd) : "";
+    ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>${
+      node ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
+    }</div>
+      <input class="ctx-input" data-key="label" type="text" spellcheck="false" autocomplete="off" placeholder="${node ? "(empty: no text)" : "(no label)"}" />
+      <div class="ctx-foot">Markdown and <code>\\n</code> work · <kbd>Enter</kbd> apply · empty: ${node ? "no text" : "no label"}</div>`;
+    const input = ctxPop.querySelector<HTMLInputElement>("input")!;
+    input.value = initial;
+    const commit = (value: string | null) => {
+      applySourceEdits(setLabel(source.value, after, value));
+      ctxPanel = null;
+      refreshContext();
+    };
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const v = input.value.trim();
+      if (v === initial) {
+        ctxPanel = null;
+        return refreshContext();
+      }
+      commit(node || v ? v : null);
+    });
+    ctxPop.querySelector(".ctx-link")?.addEventListener("click", () => commit(null));
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+    return;
+  }
+  if (ctxPanel === "style") {
+    const keys = node ? ["fill", "stroke", "color"] : ["stroke", "color"];
+    const attrs = node ? node.attrs : edge!.attrs;
+    const from = node ? node.idEnd : edge!.after;
+    const end = node ? node.end : edge!.end;
+    const value = (k: string) => {
+      const a = attrs.find((x) => x.key === k && x.start >= from && x.end <= end);
+      return a ? attrValue(text, a) : "";
+    };
+    const NAMES: Record<string, string> = {
+      fill: "Fill",
+      stroke: "Line",
+      color: "Text",
+    };
+    ctxPop.innerHTML = `<div class="ctx-head"><span>Style of <b>${escapeHtml(name)}</b></span></div>
+      ${keys
+        .map((k) => {
+          const v = value(k);
+          const hex = v ? toHex(v) : null;
+          return `<div class="ctx-row" data-attr="${k}">
+            <span class="ctx-label">${NAMES[k]}</span>
+            <label class="ctx-swatch${hex ? "" : " empty"}" style="${hex ? `--swatch:${hex}` : ""}"><input type="color" data-key="${k}-c" value="${hex ?? "#000000"}" aria-label="${NAMES[k]} color" /></label>
+            <input class="ctx-input mono" data-key="${k}" type="text" spellcheck="false" placeholder="theme default" value="${escapeHtml(v)}" aria-label="${k}" />
+            <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Reset ${k}" title="Back to the theme default"><svg class="icon"><use href="#i-close" /></svg></button>
+          </div>`;
+        })
+        .join("")}
+      <div class="ctx-foot">Writes <code>${keys.join(":</code>, <code>")}:</code> into its block</div>`;
+    for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row")) {
+      const key = row.dataset.attr!;
+      const set = (v: string | null) => {
+        const info = ctxInfo();
+        if (!info) return;
+        const d = info.node
+          ? {
+              from: info.node.idEnd,
+              end: info.node.end,
+              attrs: info.node.attrs,
+            }
+          : {
+              from: info.edge!.after,
+              end: info.edge!.end,
+              attrs: info.edge!.attrs,
+            };
+        applySourceEdits(setAttr(source.value, d, key, v));
+      };
+      row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
+      row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("input", (e) => {
+        row.querySelector<HTMLElement>(".ctx-swatch")!.style.setProperty("--swatch", (e.target as HTMLInputElement).value);
+        row.querySelector(".ctx-swatch")!.classList.remove("empty");
+      });
+      const field = row.querySelector<HTMLInputElement>('input[type="text"]')!;
+      field.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        set(field.value.trim() || null);
+      });
+      row.querySelector("button")!.addEventListener("click", () => set(null));
+    }
+    if (keepFocus) ctxPop.querySelector<HTMLElement>(`[data-key="${keepFocus}"]`)?.focus();
+    return;
+  }
+  // Move: the layout matrix of its scope. A click picks the destination of its top-left cell;
+  // dragging over cells (or, in Resize mode, clicking two opposite corners) sets its area.
+  const where = node && layoutOf(map, node);
+  if (!node || !where) {
+    ctxPop.hidden = true;
+    return;
+  }
+  const grid = readGrid(text, where.layout);
+  const own = new Set(cellsOf(where.layout, node.id).map(([r, c]) => `${r},${c}`));
+  const rows = grid.length;
+  const cols = grid[0]!.length;
+  const cell = (r: number, c: number) => {
+    const v = grid[r]?.[c];
+    const cls = v === undefined ? "add" : own.has(`${r},${c}`) ? "own" : v === "." ? "empty" : "taken";
+    const shown = v === undefined ? "+" : v;
+    return `<button type="button" class="ctx-cell ${cls}" data-r="${r}" data-c="${c}" title="${v === undefined ? "Grow the matrix" : escapeHtml(v)}">${escapeHtml(shown)}</button>`;
+  };
+  let cells = "";
+  for (let r = 0; r <= rows; r++) for (let c = 0; c <= cols; c++) cells += cell(r, c);
+  const resize = moveMode === "resize";
+  const hint = resizeCorner
+    ? "Now click the opposite corner"
+    : resize
+      ? "Drag over cells, or click two opposite corners, to set its area"
+      : where.placed
+        ? "Choose new destination cell · drag over cells to resize"
+        : "Not placed yet: choose a cell, or drag over cells";
+  ctxPop.innerHTML = `<div class="ctx-head"><span>${resize ? "Resize" : "Move"} <b>${escapeHtml(node.id)}</b> in matrix</span>
+      <span class="ctx-modes" role="radiogroup" aria-label="Mode">
+        <button type="button" role="radio" data-mode="move" aria-checked="${!resize}">Move</button>
+        <button type="button" role="radio" data-mode="resize" aria-checked="${resize}">Resize</button>
+      </span><span class="muted">${cols}×${rows}</span></div>
+    <div class="ctx-grid" style="grid-template-columns: repeat(${cols + 1}, minmax(44px, 1fr))">${cells}</div>
+    <div class="ctx-foot" id="ctx-move-msg">${hint}</div>`;
+  for (const m of ctxPop.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
+    m.addEventListener("click", () => {
+      moveMode = m.dataset.mode as typeof moveMode;
+      resizeCorner = null;
+      renderPanel();
+      placeContext();
+    });
+  }
+  const gridEl = ctxPop.querySelector<HTMLElement>(".ctx-grid")!;
+  const at = (t: EventTarget | null): [number, number] | null => {
+    const b = t instanceof Element ? t.closest<HTMLElement>(".ctx-cell") : null;
+    return b ? [Number(b.dataset.r), Number(b.dataset.c)] : null;
+  };
+  /** Mark the cells of the area being picked. */
+  const preview_ = (p: [number, number], q: [number, number]) => {
+    for (const b of gridEl.querySelectorAll<HTMLElement>(".ctx-cell")) {
+      const [r, c] = [Number(b.dataset.r), Number(b.dataset.c)];
+      b.classList.toggle("pick", r >= Math.min(p[0], q[0]) && r <= Math.max(p[0], q[0]) && c >= Math.min(p[1], q[1]) && c <= Math.max(p[1], q[1]));
+    }
+  };
+  const fail = (message: string) => {
+    $("ctx-move-msg").textContent = message;
+    $("ctx-move-msg").classList.add("error");
+  };
+  /** Write a new grid for the node; `op` gets the current grid, the node's cells and its token. */
+  const edit = (op: (g: string[][], from: [number, number][], token: string) => string[][] | string) => {
+    const info = ctxInfo();
+    if (!info?.node) return;
+    const w = layoutOf(info.map, info.node)!;
+    const g = readGrid(source.value, w.layout);
+    const out = op(g, cellsOf(w.layout, info.node.id), source.value.slice(info.node.idStart, info.node.idEnd));
+    if (typeof out === "string") return fail(out);
+    applySourceEdits(writeGrid(source.value, w.layout, trimGrid(out, g.length, g[0]!.length)));
+  };
+  if (resizeCorner) preview_(resizeCorner, resizeCorner);
+  let drag: { from: [number, number]; to: [number, number] } | null = null;
+  gridEl.addEventListener("pointerdown", (e) => {
+    const p = at(e.target);
+    if (!p || e.button !== 0) return;
+    e.preventDefault();
+    drag = { from: p, to: p };
+    preview_(p, p);
+  });
+  gridEl.addEventListener("pointerover", (e) => {
+    const p = at(e.target);
+    if (!drag || !p) return;
+    drag.to = p;
+    preview_(drag.from, p);
+  });
+  const finish = (e: PointerEvent) => {
+    if (!drag) return;
+    const { from, to } = drag;
+    drag = null;
+    const p = at(e.target) ?? to;
+    if (p[0] !== from[0] || p[1] !== from[1]) {
+      resizeCorner = null;
+      return edit((g, cells, token) => resizeInGrid(g, cells, token, from, p));
+    }
+    if (!resize) return edit((g, cells, token) => moveInGrid(g, cells, token, p));
+    if (!resizeCorner) {
+      resizeCorner = p;
+      $("ctx-move-msg").textContent = "Now click the opposite corner";
+      return;
+    }
+    const corner = resizeCorner;
+    resizeCorner = null;
+    edit((g, cells, token) => resizeInGrid(g, cells, token, corner, p));
+  };
+  gridEl.addEventListener("pointerup", finish);
+  gridEl.addEventListener("pointerleave", () => {
+    if (!drag) return;
+    drag = null;
+    preview_([-1, -1], [-1, -1]);
+    if (resizeCorner) preview_(resizeCorner, resizeCorner);
+  });
+}
+
+ctxBar.addEventListener("click", (e) => {
+  const b = (e.target as Element).closest<HTMLButtonElement>("button[data-act]");
+  if (b && !b.disabled) runAction(b.dataset.act!);
+});
+// The menu is not part of the canvas: no panning, zooming or deselecting through it.
+for (const el of [ctxBar, ctxPop]) {
+  for (const type of ["pointerdown", "pointerup", "dblclick", "wheel", "contextmenu"]) el.addEventListener(type, (e) => e.stopPropagation());
+}
+panelPreview.addEventListener("contextmenu", (e) => {
+  const el = pickTarget(e.target, e.clientX, e.clientY);
+  if (!el) return;
+  e.preventDefault();
+  revealInSource(el);
+  openContext(el);
+});
+// Esc closes the panel, then the menu (before the page's own Esc handling).
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key !== "Escape" || !ctx || completion) return;
+    e.stopImmediatePropagation();
+    if (ctxPanel) {
+      ctxPanel = null;
+      refreshContext();
+    } else closeContext();
+  },
+  true,
+);
+window.addEventListener("resize", placeContext);
 
 // ------------------------------------------------------------------ editor: color picker
 
@@ -767,12 +1278,14 @@ source.addEventListener("input", (e) => {
   clearTimeout(timer);
   timer = window.setTimeout(update, 120);
   scheduleAutoFormat();
-  onCompletionInput(e as InputEvent);
+  if (!menuEditing) onCompletionInput(e as InputEvent);
 });
 source.addEventListener("scroll", syncScroll);
 document.addEventListener("selectionchange", () => {
   if (document.activeElement === source) updateCursor();
 });
+// Working in the editor again shows what the cursor refers to.
+for (const type of ["keydown", "pointerdown", "input"]) source.addEventListener(type, () => (deselected = false), true);
 // Not every browser reports selection changes inside a textarea through selectionchange.
 for (const type of ["select", "keyup", "mouseup"]) source.addEventListener(type, updateCursor);
 
@@ -946,6 +1459,11 @@ class View {
   apply() {
     this.board.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.k})`;
     if (this === activeView()) $("zoom-level").textContent = `${Math.round(this.k * 100)}%`;
+    if (this.board === preview) {
+      // Edge hit areas stay about 14 screen pixels wide at any zoom.
+      preview.style.setProperty("--edge-hit", `${EDGE_HIT_PX / this.k}px`);
+      placeContext();
+    }
   }
 
   /** Show the whole diagram, centered, at most at its actual size. */
@@ -1025,7 +1543,15 @@ for (const view of Object.values(views)) {
   };
   canvas.addEventListener("pointerup", (e) => {
     // A click (no drag) on an element of the diagram selects its declaration in the source.
-    if (down && view === views.preview && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) revealInSource(down.target);
+    // It also opens the element's context menu (a click on the background closes it).
+    if (down && view === views.preview && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) {
+      const target = pickTarget(down.target, e.clientX, e.clientY);
+      if (!target || !preview.contains(target)) deselectAll();
+      else {
+        revealInSource(target);
+        openContext(target);
+      }
+    }
     down = null;
     end();
   });

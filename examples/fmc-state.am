@@ -12,18 +12,18 @@ layout {
 }
 
 // ---------------------------------------------------------------- states
-// state <id> ["Label"] [variant] [.class …] [{ … }]
+// state <id> ["Label"] [.class …] [{ … }]
 style state { shape: rounded }  // default shape for all states: rounded | circle
 style .start { start: true }  // start states: second, thinner outline inside
 
-state idle     "Idle" .start                           // start state via a class
+state idle     "Idle" .start { align-middle:running }  // start state via a class
 state stopped  "Stopped"
 state failed   "**Failed**\n_after 3 retries_" .error  // Markdown and line breaks
-state archived "Archived" variant { shape: circle }    // dashed outline; a circle
+state archived "Archived" { shape: circle }            // a circle
 
 // Sub-states: a state with its own layout (rounded rectangle, label on top).
 state running "Running" {
-  corner-radius: 12
+  corner-radius: 190
   layout {
     fetch  build  test
   }
@@ -54,12 +54,3 @@ style .error { stroke: #cf222e; color: #cf222e; fill: #fdecea }
 style passed { stroke: #1a7f37; color: #1a7f37 }  // an edge, by its #name
 
 sizing { cell 130x60 gap 80 60 }
-
-// ---------------------------------------------------------------- title block
-titleblock {
-  project: Example Platform
-  description: Lifecycle of a build job, with sub-states.
-  date: 2026-12-15; version: 1.0
-  position: bottom left
-  frame: off
-}

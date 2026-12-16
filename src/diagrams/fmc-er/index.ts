@@ -31,8 +31,8 @@ export const fmcEr: DiagramType = {
       const seq = sequenceError(node);
       if (seq) out.push(error(seq, node.loc));
       for (const f of node.flags) {
-        const ok = f === "variant" || (f === "structure" && node.kind === "entity") || (f === "reified" && node.kind === "relation");
-        if (!ok) out.push(error(`"${f}" is not available on ${node.kind === "entity" ? "entity sets" : "relations"}`, node.idLoc));
+        const ok = (f === "structure" && node.kind === "entity") || (f === "reified" && node.kind === "relation");
+        if (!ok) out.push(error(f === "variant" ? `"variant" (dashed outline: structure variance) only exists in block diagrams (diagram fmc-block)` : `"${f}" is not available on ${node.kind === "entity" ? "entity sets" : "relations"}`, node.idLoc));
       }
       if (node.kind === "relation") {
         if (node.children.length) out.push(error(`Relations cannot contain other nodes ("${node.id}")`, node.loc));
@@ -98,7 +98,7 @@ export const fmcEr: DiagramType = {
   renderNode(ctx: RenderContext, node: ModelNode, box: Box): string {
     const s = ctx.layout.styles.get(node.id)!;
     const lines = ctx.layout.labels.get(node.id) ?? wrapRich(node.label, Infinity, s, ctx.measure);
-    const dash = node.flags.includes("variant") || node.flags.includes("structure") ? "6 4" : undefined;
+    const dash = node.flags.includes("structure") ? "6 4" : undefined;
     const parts: string[] = [];
 
     if (node.kind === "relation" && !node.flags.includes("reified")) {

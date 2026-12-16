@@ -37,7 +37,7 @@ export const fmcState: DiagramType = {
       if (node.attributes.length) out.push(error(`Attributes belong to entity sets of ER diagrams (diagram fmc-er)`, node.loc));
       if (node.table) out.push(error(`Only storages in block diagrams can have a table`, node.table.loc));
       for (const f of node.flags) {
-        if (f !== "variant") out.push(error(`"${f}" is not available in state diagrams (only variant)`, node.idLoc));
+        out.push(error(f === "variant" ? `"variant" (dashed outline: structure variance) only exists in block diagrams (diagram fmc-block)` : `"${f}" is not available in state diagrams`, node.idLoc));
       }
     }
     const starts = (n: ModelNode) => resolveStyle(defaultTheme, model.styles, "state", n.id, n.classes, n.attrs).start;
@@ -61,7 +61,6 @@ export const fmcState: DiagramType = {
   renderNode(ctx: RenderContext, node: ModelNode, box: Box): string {
     const s = ctx.layout.styles.get(node.id)!;
     const lines = ctx.layout.labels.get(node.id) ?? wrapRich(node.label, Infinity, s, ctx.measure);
-    const dash = node.flags.includes("variant") ? "6 4" : undefined;
     const parts: string[] = [];
 
     const thin = Math.max(1, s.strokeWidth / 2);
@@ -69,21 +68,20 @@ export const fmcState: DiagramType = {
       const r = box.w / 2;
       const cx = box.x + r;
       const cy = box.y + r;
-      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`);
+      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s)}/>`);
       // Start state: a second, thinner outline just inside.
-      if (s.start) parts.push(`<circle${attrs({ cx, cy, r: r - START_INSET, fill: "none", stroke: s.stroke, "stroke-width": thin, "stroke-dasharray": dash })}/>`);
+      if (s.start) parts.push(`<circle${attrs({ cx, cy, r: r - START_INSET, fill: "none", stroke: s.stroke, "stroke-width": thin })}/>`);
       parts.push(textBlock(lines, cx, cy, s, "middle"));
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);
       parts.push(
         `<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h, rx: rx || undefined })}${shapeAttrs(s, {
-          "stroke-dasharray": dash,
         })}/>`,
       );
       if (s.start) {
         const i = START_INSET;
         parts.push(
-          `<rect${attrs({ x: box.x + i, y: box.y + i, width: box.w - 2 * i, height: box.h - 2 * i, rx: rx > i ? rx - i : undefined, fill: "none", stroke: s.stroke, "stroke-width": thin, "stroke-dasharray": dash })}/>`,
+          `<rect${attrs({ x: box.x + i, y: box.y + i, width: box.w - 2 * i, height: box.h - 2 * i, rx: rx > i ? rx - i : undefined, fill: "none", stroke: s.stroke, "stroke-width": thin })}/>`,
         );
       }
       parts.push(...label(ctx, node, box, lines, s));

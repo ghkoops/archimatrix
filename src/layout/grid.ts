@@ -355,6 +355,11 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   const radii = new Map<string, number>();
   /** Area each leaf was given (circles are smaller than it); `align` shrinks within it. */
   const areas = new Map<string, Box>();
+  /**
+   * How far a node may move for `align: … center|middle`: its cell area grown over the empty
+   * cells (`.`) beside it, across its whole span ([x0, x1] for center, [y0, y1] for middle).
+   */
+  const freeArea = new Map<string, { x: [number, number]; y: [number, number] }>();
   /** Labels drawn outside their node (relation qualifiers); edges avoid them. */
   const outside = new Map<string, Box>();
 
@@ -686,6 +691,13 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       };
       const cell = areas.get(n.id) ?? boxes.get(n.id)!;
       let [x0, y0, x1, y1] = [cell.x, cell.y, cell.x + cell.w, cell.y + cell.h];
+      // Where the box may go: its cell area; for center / middle also the empty cells beside it.
+      const free = freeArea.get(n.id);
+      const limits = () => {
+        const [lx0, lx1] = s.alignTo.center && free ? free.x : [cell.x, cell.x + cell.w];
+        const [ly0, ly1] = s.alignTo.middle && free ? free.y : [cell.y, cell.y + cell.h];
+        return { x: lx0, y: ly0, w: lx1 - lx0, h: ly1 - ly0 };
+      };
       let cx: number | null = null;
       let cy: number | null = null;
       const refs: Partial<Record<AlignSide, Box>> = {};
@@ -729,9 +741,10 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
         };
         const x = along(refs.left, refs.right, cx, own.x, own.w, (b) => [b.x, b.x + b.w]);
         const y = along(refs.top, refs.bottom, cy, own.y, own.h, (b) => [b.y, b.y + b.h]);
+        const lim = limits();
         const moved = {
-          x: Math.min(Math.max(x, cell.x), cell.x + cell.w - own.w),
-          y: Math.min(Math.max(y, cell.y), cell.y + cell.h - own.h),
+          x: Math.min(Math.max(x, lim.x), lim.x + lim.w - own.w),
+          y: Math.min(Math.max(y, lim.y), lim.y + lim.h - own.h),
           w: own.w,
           h: own.h,
         };
@@ -748,21 +761,22 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
         const half = Math.min((hi - lo) / 2, c - min, max - c);
         return half < 5 ? null : [c - half, c + half];
       };
+      const lim = limits();
       if (cx !== null) {
-        const r = centered(x0, x1, cx, cell.x, cell.x + cell.w);
+        const r = centered(x0, x1, cx, lim.x, lim.x + lim.w);
         if (r) [x0, x1] = r;
-        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.center}": its center lies outside the cell area of "${n.id}"`, loc));
+        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.center}": its center lies outside the cell area of "${n.id}" and the empty cells beside it`, loc));
       }
       if (cy !== null) {
-        const r = centered(y0, y1, cy, cell.y, cell.y + cell.h);
+        const r = centered(y0, y1, cy, lim.y, lim.y + lim.h);
         if (r) [y0, y1] = r;
-        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.middle}": its middle lies outside the cell area of "${n.id}"`, loc));
+        else diagnostics.push(warning(`"${n.id}" cannot center on "${s.alignTo.middle}": its middle lies outside the cell area of "${n.id}" and the empty cells beside it`, loc));
       }
       const clamped = [
-        Math.max(x0, cell.x),
-        Math.max(y0, cell.y),
-        Math.min(x1, cell.x + cell.w),
-        Math.min(y1, cell.y + cell.h),
+        Math.max(x0, lim.x),
+        Math.max(y0, lim.y),
+        Math.min(x1, lim.x + lim.w),
+        Math.min(y1, lim.y + lim.h),
       ] as const;
       const tooSmall = clamped[2] - clamped[0] < 10 || clamped[3] - clamped[1] < 10;
       if (tooSmall || clamped.some((v, i) => v !== [x0, y0, x1, y1][i])) {
@@ -827,9 +841,36 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       const [hw, hh] = e.dir === "horizontal" ? [11, 5] : e.dir === "vertical" ? [5, 11] : [9, 9];
       o.headers.push({ x: dot.x - hw, y: dot.y - hh, w: hw * 2, h: hh * 2 });
     }
+    // Occupied cells: nodes (their bounding boxes, or their cells for L/T/U shapes) and `...`.
+    const taken = new Set<string>();
+    for (const p of t.matrix.placements.values()) {
+      for (const c of p.cells ?? []) taken.add(`${c.row},${c.col}`);
+      if (!p.cells) for (let r = p.row; r < p.row + p.rowSpan; r++) for (let c = p.col; c < p.col + p.colSpan; c++) taken.add(`${r},${c}`);
+    }
+    for (const e of t.matrix.ellipses) taken.add(`${e.row},${e.col}`);
+    const freeRow = (r: number, c0: number, c1: number) => {
+      for (let c = c0; c <= c1; c++) if (taken.has(`${r},${c}`)) return false;
+      return true;
+    };
+    const freeCol = (c: number, r0: number, r1: number) => {
+      for (let r = r0; r <= r1; r++) if (taken.has(`${r},${c}`)) return false;
+      return true;
+    };
     for (const child of scope.children) {
       const p = t.matrix.placements.get(child.id);
       if (!p) continue;
+      {
+        const [c0, c1, r0, r1] = [p.col, p.col + p.colSpan - 1, p.row, p.row + p.rowSpan - 1];
+        let [top, bottom, left, right] = [r0, r1, c0, c1];
+        while (top > 0 && freeRow(top - 1, c0, c1)) top--;
+        while (bottom + 1 < t.matrix.rows && freeRow(bottom + 1, c0, c1)) bottom++;
+        while (left > 0 && freeCol(left - 1, r0, r1)) left--;
+        while (right + 1 < t.matrix.cols && freeCol(right + 1, r0, r1)) right++;
+        freeArea.set(child.id, {
+          x: [colX[left]!, colX[right]! + colW[right]!],
+          y: [rowY[top]!, rowY[bottom]! + rowH[bottom]!],
+        });
+      }
       const bx = colX[p.col]!;
       const by = rowY[p.row]!;
       const bw = colX[p.col + p.colSpan - 1]! + colW[p.col + p.colSpan - 1]! - bx;
