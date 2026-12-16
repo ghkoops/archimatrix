@@ -219,6 +219,13 @@
             </div>
             <button id="spec-close" type="button" class="icon-btn" aria-label="Close documentation"><svg class="icon"><use href="#i-close" /></svg></button>
           </div>
+          <div class="spec-search" role="search">
+            <svg class="icon"><use href="#i-search" /></svg>
+            <input id="spec-search" type="search" placeholder="Search the spec" aria-label="Search the spec" spellcheck="false" autocomplete="off" />
+            <span id="spec-count" class="muted" aria-live="polite"></span>
+            <button id="spec-prev" type="button" class="icon-btn" aria-label="Previous match" title="Previous (Shift+Enter)" disabled>↑</button>
+            <button id="spec-next" type="button" class="icon-btn" aria-label="Next match" title="Next (Enter)" disabled>↓</button>
+          </div>
           <article id="spec"></article>
         </aside>
       </main>

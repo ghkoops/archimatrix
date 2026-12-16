@@ -3097,6 +3097,7 @@ async function loadExamples() {
 
 function setDrawer(open: boolean) {
   specDrawer.hidden = !open;
+  if (open) requestAnimationFrame(() => specSearch.focus({ preventScroll: true }));
   $("docs-btn").setAttribute("aria-expanded", String(open));
   history.replaceState(null, "", open ? "#spec" : activeTab === "preview" ? location.pathname : `#${activeTab}`);
 }
@@ -3105,6 +3106,108 @@ $("docs-btn").addEventListener("click", (e) => {
   setDrawer(specDrawer.hidden);
 });
 $("spec-close").addEventListener("click", () => setDrawer(false));
+
+// ------------------------------------------------------------------ spec: search
+
+const specSearch = $<HTMLInputElement>("spec-search");
+let specHits: HTMLElement[] = [];
+let specCurrent = -1;
+
+/** Remove the highlights (marks back into plain text). */
+function clearSpecHits() {
+  for (const m of specHits) {
+    const parent = m.parentNode;
+    if (!parent) continue;
+    m.replaceWith(...m.childNodes);
+    parent.normalize();
+  }
+  specHits = [];
+  specCurrent = -1;
+}
+
+/** Highlight every match of the query in the spec (case ignored) and go to the first. */
+function searchSpec() {
+  clearSpecHits();
+  const q = specSearch.value.trim().toLowerCase();
+  if (q.length >= 2) {
+    const walker = document.createTreeWalker(spec, NodeFilter.SHOW_TEXT, {
+      // Not inside the "Open in editor" buttons.
+      acceptNode: (n) => (n.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+    });
+    const texts: Text[] = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) texts.push(n as Text);
+    for (const t of texts) {
+      const lower = t.data.toLowerCase();
+      let at = lower.indexOf(q);
+      if (at < 0) continue;
+      // Split the text node at each match; wrap the match.
+      let node = t;
+      let offset = 0;
+      while (at >= 0) {
+        const hit = node.splitText(at - offset);
+        const rest = hit.splitText(q.length);
+        const mark = Object.assign(document.createElement("mark"), { className: "spec-hit" });
+        hit.replaceWith(mark);
+        mark.append(hit);
+        specHits.push(mark);
+        node = rest;
+        offset = at + q.length;
+        at = lower.indexOf(q, offset);
+      }
+    }
+  }
+  gotoSpecHit(specHits.length ? 0 : -1);
+}
+
+function gotoSpecHit(i: number) {
+  specHits[specCurrent]?.classList.remove("current");
+  specCurrent = specHits.length ? (i + specHits.length) % specHits.length : -1;
+  const m = specHits[specCurrent];
+  if (m) {
+    m.classList.add("current");
+    m.scrollIntoView({ block: "center" });
+  }
+  const q = specSearch.value.trim();
+  $("spec-count").textContent = q.length < 2 ? "" : specHits.length ? `${specCurrent + 1} / ${specHits.length}` : "no match";
+  ($("spec-prev") as HTMLButtonElement).disabled = ($("spec-next") as HTMLButtonElement).disabled = specHits.length < 2;
+}
+
+let specSearchTimer: number | undefined;
+specSearch.addEventListener("input", () => {
+  clearTimeout(specSearchTimer);
+  specSearchTimer = window.setTimeout(() => {
+    specSearchTimer = undefined;
+    searchSpec();
+  }, 120);
+});
+specSearch.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    // Typed faster than the search ran: search first.
+    if (specSearchTimer !== undefined) {
+      clearTimeout(specSearchTimer);
+      specSearchTimer = undefined;
+      searchSpec();
+      if (!e.shiftKey) return;
+    }
+    gotoSpecHit(specCurrent + (e.shiftKey ? -1 : 1));
+  } else if (e.key === "Escape" && specSearch.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    specSearch.value = "";
+    searchSpec();
+  }
+});
+$("spec-prev").addEventListener("click", () => gotoSpecHit(specCurrent - 1));
+$("spec-next").addEventListener("click", () => gotoSpecHit(specCurrent + 1));
+// Cmd/Ctrl+F in the open spec: its search (not the browser's).
+document.addEventListener("keydown", (e) => {
+  if (specDrawer.hidden || !(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "f") return;
+  if (document.activeElement !== specSearch && !specDrawer.contains(document.activeElement) && document.activeElement !== document.body) return;
+  e.preventDefault();
+  specSearch.focus();
+  specSearch.select();
+});
 
 async function loadSpec() {
   const md = await (await fetch("spec.md")).text();

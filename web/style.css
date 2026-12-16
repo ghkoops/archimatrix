@@ -882,6 +882,60 @@ body.resizing.stacked {
   box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
 }
 
+/* Search in the spec: matches highlighted, the current one stronger. */
+.spec-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.spec-search .icon {
+  flex: none;
+  color: var(--outline);
+}
+
+.spec-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface-lowest);
+  color: var(--on-surface);
+  font: 13px var(--font-body);
+  outline: none;
+}
+
+.spec-search input:focus {
+  border-color: var(--brand-amber);
+  box-shadow: 0 0 0 2px rgb(224 161 0 / 0.25);
+}
+
+.spec-search .muted {
+  flex: none;
+  min-width: 52px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.spec-search .icon-btn {
+  font-size: 14px;
+}
+
+#spec mark.spec-hit {
+  border-radius: 2px;
+  background: rgb(224 161 0 / 0.28);
+  color: inherit;
+}
+
+#spec mark.spec-hit.current {
+  background: var(--brand-amber);
+  color: #1f2328;
+}
+
 #spec-drawer h2 {
   margin: 0;
   font-size: 13px;
