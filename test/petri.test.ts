@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compile, format, render, renderAscii } from "../src/index.js";
+import { buildModel, compile, format, layoutModel, parse, render, renderAscii } from "../src/index.js";
 
 const errors = (src: string) => compile(src).diagnostics.filter((d) => d.severity === "error").map((d) => d.message);
 const pn = (body: string) => `diagram fmc-petri\n${body}`;
@@ -89,5 +89,46 @@ describe("NOP orientation", () => {
     expect(box(net("a -> n\nn -> b", " { shape: vertical }"))).toEqual([8, 28]);
     expect(box(net("a -> n.left\nn.right -> b", " { shape: horizontal }"))).toEqual([28, 8]);
     expect(render(`diagram fmc-petri "N"\nplace a { shape: vertical }\n`).diagnostics.map((d) => d.message)).toContain(`"shape: vertical" only applies to NOPs`);
+  });
+});
+
+describe("transition sizes", () => {
+  const src = (extra = "") => `diagram fmc-petri "S"
+layout {
+  a
+  b
+}
+transition a "Change a Preset"
+transition b "Change a Node"
+${extra}`;
+
+  it("a label that fits stays on one line (no wrap from rounding)", () => {
+    const { model } = buildModel(parse(src()).ast!);
+    const l = layoutModel(model);
+    expect(l.boxes.get("a")!.h).toBeCloseTo(l.boxes.get("b")!.h);
+  });
+
+  it("min-width / min-height give transitions one size; warning on places", () => {
+    const { model } = buildModel(parse(src(`style transition { min-width: 150; min-height: 50 }\n`)).ast!);
+    const l = layoutModel(model);
+    for (const id of ["a", "b"]) expect(l.boxes.get(id)).toMatchObject({ w: 150, h: 50 });
+    const r = render(`diagram fmc-petri "x"\nplace p { min-width: 40 }\n`);
+    expect(r.diagnostics.map((d) => d.message)).toContain('"min-width" has no effect on places (fixed size)');
+  });
+
+  it("min-width / min-height can name other nodes (mutual: the largest)", () => {
+    const { model } = buildModel(
+      parse(src(`transition c "Change a Game Server here"\nstyle transition { min-width: c; min-height: c }\n`).replace("  b\n}", "  b\n  c\n}")).ast!,
+    );
+    const l = layoutModel(model);
+    const c = l.boxes.get("c")!;
+    for (const id of ["a", "b"]) {
+      expect(l.boxes.get(id)!.w).toBeCloseTo(c.w);
+      expect(l.boxes.get(id)!.h).toBeCloseTo(c.h);
+    }
+    const mutual = buildModel(parse(src(`style transition { min-width: a b }\n`)).ast!);
+    const m = layoutModel(mutual.model);
+    expect(m.boxes.get("a")!.w).toBeCloseTo(m.boxes.get("b")!.w);
+    expect(render(src(`transition z "Z" { min-width: nope 10 }\n`)).diagnostics.map((d) => d.message)).toContain('Unknown node "nope" in min-width');
   });
 });

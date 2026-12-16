@@ -1,5 +1,5 @@
 import type { Edge, Endpoint, Side } from "../syntax/ast.js";
-import { arcOwner, type Model } from "../model.js";
+import { arcOwner, type Model, styleScopes } from "../model.js";
 import { storageRadius, type Box } from "./grid.js";
 import { shapePort, type Shape } from "./shape.js";
 import { defaultTheme, resolveStyle } from "../render/theme.js";
@@ -89,7 +89,7 @@ export function routeEdges(
   /** `route-x` / `route-y` of each edge that has one (style cascade). */
   const routeRefs = new Map<Edge, { x: string[] | null; y: string[] | null }>();
   for (const e of model.edges) {
-    const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs);
+    const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs, styleScopes(model, e.scope));
     if (st.routeX || st.routeY) routeRefs.set(e, { x: st.routeX, y: st.routeY });
   }
   const edgeById = new Map(model.edges.filter((e) => e.id !== null).map((e) => [e.id!, e]));
@@ -312,7 +312,7 @@ export function routeEdges(
   const aligns = new Map<Edge, { ref: string; gap: string | null }>();
   const ats = new Map<Edge, NonNullable<ReturnType<typeof resolveStyle>["channelAt"]>>();
   for (const e of model.edges) {
-    const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs);
+    const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs, styleScopes(model, e.scope));
     if (st.channelAt) ats.set(e, st.channelAt);
     else if (st.align) aligns.set(e, { ref: st.align, gap: st.alignGap });
     // Petri nets: conditions sit near the start of the arc (just after the place).

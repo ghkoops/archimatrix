@@ -1,3 +1,4 @@
+import { styleScopes } from "../model.js";
 import type { Model, ModelNode } from "../model.js";
 import { isAngular, isSmall, relationLabelSide, sequenceRows, type Box, type LayoutResult, type TableLayout } from "../layout/grid.js";
 import type { Point, RoutedEdge } from "../layout/route.js";
@@ -96,7 +97,7 @@ export function asciiArt(model: Model, layout: LayoutResult, routes: RoutedEdge[
   const er = model.type === "fmc-er";
   for (const r of routes) {
     const target = r.edge.partition !== undefined ? "partition" : "edge";
-    const s = resolveStyle(theme, model.styles, target, r.edge.id, r.edge.classes, r.edge.attrs);
+    const s = resolveStyle(theme, model.styles, target, r.edge.id, r.edge.classes, r.edge.attrs, styleScopes(model, r.edge.scope));
     if (er) drawErEdge(g, r, s, model, layout);
     else drawEdge(g, r, s);
   }

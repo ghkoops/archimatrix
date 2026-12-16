@@ -16,6 +16,12 @@ export interface Style {
   fontSize: number;
   /** Height of the human-agent stick figure in px. */
   humanSize: number;
+  /** Smallest box size in px (`min-width`, `min-height`); 0 = only what the label needs. */
+  minWidth: number;
+  minHeight: number;
+  /** Nodes whose (minimum) width / height this node takes at least (`min-width: <node>`). */
+  minWidthOf: string[];
+  minHeightOf: string[];
   /**
    * Corner radius. Edges: rounded bends (default 8). Nodes: null = default shape
    * (storages rounded as far as possible, agents angular); a number overrides it.
@@ -128,6 +134,10 @@ const base: Style = {
   fontFamily: "Helvetica, Arial, sans-serif",
   fontSize: 13,
   humanSize: 40,
+  minWidth: 0,
+  minHeight: 0,
+  minWidthOf: [],
+  minHeightOf: [],
   cornerRadius: null,
   labelSide: null,
   labelAlign: null,
@@ -188,7 +198,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y", "font-style", "font-weight"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y", "font-style", "font-weight", "min-width", "min-height"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -205,6 +215,8 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       diagnostics?.push(warning(`Unknown attribute "${a.key}"`, a.loc));
       continue;
     }
+    // `<key>: default` is handled by the cascade (resolveStyle): nothing to apply here.
+    if (isReset(a)) continue;
     switch (a.key) {
       case "fill":
         s.fill = String(first);
@@ -224,6 +236,20 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       case "human-size":
         s.humanSize = toNumber(first, s.humanSize);
         break;
+      case "min-width":
+      case "min-height": {
+        // px values and node ids, mixed: the largest wins (ids checked in the model).
+        const px = a.values.filter((v) => typeof v === "number" || /^\d+(\.\d+)?(px)?$/.test(String(v))).map((v) => parseFloat(String(v)));
+        const ids = a.values.filter((v) => typeof v === "string" && !/^\d+(\.\d+)?(px)?$/.test(v)).map(String);
+        if (a.key === "min-width") {
+          s.minWidth = Math.max(0, ...px);
+          s.minWidthOf = ids;
+        } else {
+          s.minHeight = Math.max(0, ...px);
+          s.minHeightOf = ids;
+        }
+        break;
+      }
       case "corner-radius":
         s.cornerRadius = Math.max(0, toNumber(first, s.cornerRadius ?? 0));
         break;
@@ -498,7 +524,12 @@ function toNumber(v: AttrValue | undefined, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-/** Cascade: theme < `style <kind>` < `style .class` (in the element's class order) < `style <id>` < inline. */
+/**
+ * Cascade: theme < `style <kind>` < `style .class` (in the element's class order) < `style <id>` < inline.
+ * Within each step, global rules come first, then rules written inside the blocks the element sits
+ * in (`scopes`, outermost first), so an inner block wins. `<key>: default` drops every earlier value
+ * of that key (back to the theme's).
+ */
 export function resolveStyle(
   theme: Theme,
   rules: StyleRule[],
@@ -506,21 +537,33 @@ export function resolveStyle(
   id: string | null,
   classes: string[],
   inline: Attr[],
+  scopes: string[] = [],
   diagnostics?: Diagnostic[],
 ): Style {
-  let s = target === "partition" ? theme.styles.edge : (theme.styles[target] ?? theme.styles.storage);
-  for (const r of rules) if (r.selector === target) s = applyAttrs(s, r.attrs, diagnostics);
-  for (const c of classes) {
-    for (const r of rules) {
-      if (typeof r.selector === "object" && "class" in r.selector && r.selector.class === c) {
-        s = applyAttrs(s, r.attrs, diagnostics);
-      }
-    }
+  const base = target === "partition" ? theme.styles.edge : (theme.styles[target] ?? theme.styles.storage);
+  const order = [undefined, ...scopes];
+  const inScope = (r: StyleRule) => r.scope === undefined || scopes.includes(r.scope);
+  const byScope = (match: (r: StyleRule) => boolean) =>
+    order.flatMap((sc) => rules.filter((r) => r.scope === sc && inScope(r) && match(r)).flatMap((r) => r.attrs));
+  const attrs = [
+    ...byScope((r) => r.selector === target),
+    ...classes.flatMap((c) => byScope((r) => typeof r.selector === "object" && "class" in r.selector && r.selector.class === c)),
+    ...(id === null ? [] : byScope((r) => typeof r.selector === "object" && "id" in r.selector && r.selector.id === id)),
+    ...inline,
+  ];
+  return applyAttrs(base, withoutReset(attrs), diagnostics);
+}
+
+/** `<key>: default`: back to the theme's value. */
+export const isReset = (a: Attr) => a.values.length === 1 && a.values[0] === "default";
+
+/** `<key>: default` removes the earlier values of that key (and itself). */
+function withoutReset(attrs: Attr[]): Attr[] {
+  const out: Attr[] = [];
+  for (const a of attrs) {
+    if (isReset(a)) {
+      for (let i = out.length - 1; i >= 0; i--) if (out[i]!.key === a.key) out.splice(i, 1);
+    } else out.push(a);
   }
-  if (id !== null) {
-    for (const r of rules) {
-      if (typeof r.selector === "object" && "id" in r.selector && r.selector.id === id) s = applyAttrs(s, r.attrs, diagnostics);
-    }
-  }
-  return applyAttrs(s, inline, diagnostics);
+  return out;
 }

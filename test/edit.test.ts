@@ -1,6 +1,10 @@
 import { describe as group, expect, it } from "vitest";
 import { parse } from "../src/index.js";
 import {
+  addClass,
+  attrValue,
+  setFlag,
+  removeClass,
   applyEdits,
   cellsOf,
   deleteNode,
@@ -288,5 +292,67 @@ group("matrix rows / columns added with +", () => {
     ];
     const pad = { top: 1, left: 0, bottom: 0, right: 0 };
     expect(unpadGrid(padGrid(g, pad), pad, 2, 2)).toEqual(g);
+  });
+});
+
+group("setAttr removal", () => {
+  it("removing the first of two inline attributes leaves no double space", () => {
+    const t = `diagram fmc-petri "R"\ntransition u "second" { align-top: t; min-width: t }\n`;
+    const n = map(t).nodes.find((x) => x.id === "u")!;
+    const d = { from: n.idEnd, end: n.end, attrs: n.attrs };
+    expect(applyEdits(t, setAttr(t, d, "align-top", null))).toContain(`"second" { min-width: t }`);
+    expect(applyEdits(t, setAttr(t, d, "min-width", null))).toContain(`"second" { align-top: t }`);
+  });
+});
+
+group("classes", () => {
+  const add = (t: string, id: string, name: string) => {
+    const n = map(t).nodes.find((x) => x.id === id)!;
+    return applyEdits(t, addClass(t, { from: n.idEnd, end: n.end, classes: n.classes }, name));
+  };
+  it("adds after the last class, before the own block, or at the end", () => {
+    expect(add(`diagram fmc-petri "x"\ntransition t "T" .a { fill: red }\n`, "t", "b")).toContain(`transition t "T" .a .b { fill: red }`);
+    expect(add(`diagram fmc-petri "x"\ntransition t "T" { fill: red }\n`, "t", "b")).toContain(`transition t "T" .b { fill: red }`);
+    expect(add(`diagram fmc-petri "x"\nplace p marked\n`, "p", "b")).toContain(`place p marked .b\n`);
+    // Compact sequence: a row's block stays the row's; the class goes before the node's own block.
+    const seq = add(`diagram fmc-petri "x"\ntransition t "A" { icon: cloud } "B" { fill: red }\n`, "t", "c");
+    expect(seq).toContain(`"A" { icon: cloud } "B" .c { fill: red }`);
+    // Inline node: inside the brackets.
+    expect(add(`diagram fmc-petri "x"\nplace p\np -> [t "T"]\n`, "t", "c")).toContain(`p -> [t "T" .c]`);
+  });
+  it("removes a class with its space; the result still parses the same", () => {
+    const t = `diagram fmc-petri "x"\nstyle .a { fill: red }\nstyle .b { fill: blue }\ntransition t "T" .a .b { stroke: red }\n`;
+    const n = map(t).nodes.find((x) => x.id === "t")!;
+    const out = applyEdits(t, removeClass(t, n.classes[0]!));
+    expect(out).toContain(`transition t "T" .b { stroke: red }`);
+    expect(map(out).nodes.find((x) => x.id === "t")!.classes.map((c) => c.name)).toEqual(["b"]);
+  });
+});
+
+group("flags", () => {
+  const toggle = (t: string, id: string, flag: string, on: boolean) => {
+    const n = map(t).nodes.find((x) => x.id === id)!;
+    return applyEdits(t, setFlag(t, { from: n.idEnd, end: n.end }, flag, on));
+  };
+  it("adds after the labels and flags, before classes and the own block", () => {
+    expect(toggle(`diagram fmc-petri "x"\nplace p "idle" .c { capacity: 2 }\n`, "p", "marked", true)).toContain(`place p "idle" marked .c { capacity: 2 }`);
+    expect(toggle(`diagram fmc-petri "x"\nplace p\n`, "p", "marked", true)).toContain(`place p marked\n`);
+    expect(toggle(`diagram fmc-block "x"\nagent a "A" human left { fill: red }\n`, "a", "stacked", true)).toContain(`agent a "A" human left stacked { fill: red }`);
+    expect(toggle(`diagram fmc-petri "x"\ntransition t "A" { icon: cloud } "B" { fill: red }\n`, "t", "stacked", true)).toContain(`"B" stacked { fill: red }`);
+    expect(toggle(`diagram fmc-petri "x"\nplace q\nq -> (p "P")\n`, "p", "marked", true)).toContain(`(p "P" marked)`);
+  });
+  it("removes a flag (human with its side); stack and return exclude each other", () => {
+    expect(toggle(`diagram fmc-block "x"\nagent a "A" human left stacked\n`, "a", "human", false)).toContain(`agent a "A" stacked\n`);
+    expect(toggle(`diagram fmc-petri "x"\nplace p "idle" marked stack\n`, "p", "return", true)).toContain(`place p "idle" marked return\n`);
+    // A flag word inside a label is not a flag.
+    expect(toggle(`diagram fmc-petri "x"\nplace p "marked"\n`, "p", "marked", false)).toContain(`place p "marked"\n`);
+  });
+});
+
+group("attrValue", () => {
+  it("leaves out the separating ;", () => {
+    const t = `diagram fmc-petri "x"\ntransition u "second" { align-top: t; min-width: t }\n`;
+    const n = map(t).nodes.find((x) => x.id === "u")!;
+    expect(n.attrs.map((a) => attrValue(t, a))).toEqual(["t", "t"]);
   });
 });

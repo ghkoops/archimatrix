@@ -1,3 +1,4 @@
+import { isReset } from "./render/theme.js";
 import type {
   Attr,
   NodeKind,
@@ -60,8 +61,9 @@ export interface ModelNode extends Scope {
   labelAttrs: (Attr[] | null)[] | null;
   /** ER entity sets: `attribute "…"` lines (also shown in the label as `- …`). */
   attributes: string[];
-  /** Style classes (`.name`), in order. */
+  /** Style classes (`.name`), in order, and where each is written. */
   classes: string[];
+  classLocs: Range[];
   attrs: Attr[];
   /** An anonymous place (`()` in an arc chain): no id to write, so no layout cell. */
   anonymous: boolean;
@@ -221,10 +223,11 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
           break;
         case "edge":
           // `a <R- b` is `b -R> a`: normalize so the rest only knows `-R>`.
-          model.edges.push(s.op === "<R-" ? { ...s, from: s.to, to: s.from, op: "-R>" } : s);
+          model.edges.push({ ...(s.op === "<R-" ? { ...s, from: s.to, to: s.from, op: "-R>" as const } : s), ...(parent ? { scope: parent.id } : {}) });
           break;
         case "style":
-          model.styles.push(s);
+          // Inside a block (lane, subnet, …): only for what is declared in that block.
+          model.styles.push(parent ? { ...s, scope: parent.id } : s);
           break;
         case "attr":
           attrs.push(s);
@@ -260,6 +263,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
             sequence: s.sequence ?? (s.labels.length > 1 ? s.labels : null),
             labelAttrs: s.labelAttrs ?? null,
             classes: s.classes,
+            classLocs: s.classLocs,
             attrs: [],
             parent,
             depth: parent ? parent.depth + 1 : 0,
@@ -322,6 +326,18 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       if (a.key === "r-marker" && e.op !== "-R>") diagnostics.push(warning(`"r-marker" only applies to -R> edges`, a.loc));
     }
   }
+  /** `min-width` / `min-height`: px values and ids of other nodes. */
+  function checkMinSize(a: Attr, n: ModelNode | null) {
+    if (isReset(a)) return;
+    if (a.values.length === 0) diagnostics.push(error(`${a.key} takes px values and/or node ids, e.g. ${a.key}: 150 or ${a.key}: other_node`, a.loc));
+    for (const v of a.values) {
+      if (typeof v === "number" || /^\d+(\.\d+)?(px)?$/.test(String(v))) continue;
+      const ref = String(v);
+      if (!model.nodes.has(ref)) diagnostics.push(error(`Unknown node "${ref}" in ${a.key}`, a.loc));
+      else if (n && ref === n.id) diagnostics.push(warning(`"${n.id}" refers to itself in ${a.key}`, a.loc));
+    }
+  }
+
   // ER arc attributes: only on edges, only in ER diagrams.
   const ER_ARC = new Set(["card-from", "card-to", "role-from", "role-to"]);
   /** Lane attributes (dividers, title font): a warning elsewhere. */
@@ -332,6 +348,9 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     for (const a of n.attrs) if (LANE_ONLY.has(a.key) && n.kind !== "lane") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
     for (const a of n.attrs) {
       const v = String(a.values[0]);
+      if ((a.key === "min-width" || a.key === "min-height") && (n.kind === "place" || n.kind === "nop" || n.kind === "channel"))
+        diagnostics.push(warning(`"${a.key}" has no effect on ${n.kind}s (fixed size)`, a.loc));
+      if (a.key === "min-width" || a.key === "min-height") checkMinSize(a, n);
       if (a.key === "shape" && (v === "vertical" || v === "horizontal") && n.kind !== "nop") diagnostics.push(warning(`"shape: ${v}" only applies to NOPs`, a.loc));
     }
   }
@@ -351,7 +370,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       for (const a of e.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to ER diagrams (diagram fmc-er)`, a.loc));
     }
   }
-  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape", "responder", "icon", "image", "icon-position", "icon-size", "icon-color"]);
+  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape", "responder", "icon", "image", "icon-position", "icon-size", "icon-color", "min-width", "min-height"]);
   for (const e of model.edges) {
     for (const a of e.attrs) {
       if (NODE_ONLY.has(a.key)) {
@@ -413,6 +432,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
   }
   /** Check a route value: "edge" when it names an edge (self-references and cycles are checked per edge). */
   const checkRoute = (a: Attr, key: "route-x" | "route-y"): "edge" | "ok" | "bad" => {
+    if (isReset(a)) return "ok";
     const [ref, second] = a.values.map(String);
     const usage = `${key}: <node|edge> | ${key}: <node> <node> | ${key}: <node> <${ROUTE_SIDES[key].join("|")}>`;
     if (a.values.length > 2 || ref === undefined) {
@@ -436,6 +456,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
   };
   for (const r of model.styles) {
     for (const a of r.attrs) if (a.key === "route-x" || a.key === "route-y") checkRoute(a, a.key);
+    for (const a of r.attrs) if (a.key === "min-width" || a.key === "min-height") checkMinSize(a, null);
   }
   for (const e of model.edges) {
     for (const key of ["route-x", "route-y"] as const) {
@@ -622,7 +643,13 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
   const attr = (a: Attr): Attr => ({
     ...a,
     values: a.values.map((v, i) =>
-      typeof v !== "string" ? v : i === 0 && (a.key === "align" || a.key.startsWith("align-")) ? idOrPort(v) : i === 0 && a.key === "responder" ? id(v) : text(v),
+      typeof v !== "string"
+        ? v
+        : i === 0 && (a.key === "align" || a.key.startsWith("align-"))
+          ? idOrPort(v)
+          : (i === 0 && a.key === "responder") || a.key === "min-width" || a.key === "min-height"
+            ? id(v)
+            : text(v),
     ),
   });
   // On edges every `align` value is an id (`align: a b`); on nodes the values after the first are sides.
@@ -711,4 +738,11 @@ function buildTitleBlock(attrs: Attr[], title: string | null, diagnostics: Diagn
   // The diagram's name defaults to its title.
   if (tb.fields.diagram === undefined && title) tb.fields.diagram = title;
   return tb;
+}
+
+/** Ids of the blocks a node or edge sits in, outermost first (for scoped `style` rules). */
+export function styleScopes(model: Model, parentId: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (let n = parentId ? model.nodes.get(parentId) : undefined; n; n = n.parent ?? undefined) out.unshift(n.id);
+  return out;
 }

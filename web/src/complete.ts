@@ -235,6 +235,8 @@ const ATTRS: Record<string, AttrInfo> = {
   border: { detail: "lane: sides with a divider line", on: ["lane"], example: "border: right bottom", values: [["all", "every side"], ["none", "no divider"], ["top", ""], ["right", ""], ["bottom", ""], ["left", ""]] },
   "stroke-dasharray": { detail: "dash pattern of the lane dividers (none: solid)", on: ["lane"], example: "stroke-dasharray: 8 5", values: [["8 5", "default dashes"], ["none", "solid line"]] },
   "route-y": { detail: "where the horizontal part runs: <node> <node> (gap), <node> top|bottom|middle, or an edge", on: ["edge"], ids: "ref", example: "route-y: a b" },
+  "min-width": { detail: "smallest box width: px and/or nodes to be as wide as (grows for a longer label)", on: [...NODE], ids: "ref", example: "min-width: 150" },
+  "min-height": { detail: "smallest box height: px and/or nodes to be as tall as (grows for a longer label)", on: [...NODE], ids: "ref", example: "min-height: 50" },
   "route-x": { detail: "where the vertical part runs: <node> <node> (gap), <node> left|right|center, or an edge", on: ["edge"], ids: "ref", example: "route-x: a b" },
   "channel-at": {
     detail: "where the channel circle / label sits",
@@ -261,12 +263,14 @@ const ATTRS: Record<string, AttrInfo> = {
     ],
   },
   shape: {
-    detail: "rounded box or circle",
-    on: ["state", "entity"],
+    detail: "states: rounded box or circle; NOPs: bar orientation",
+    on: ["state", "entity", "nop"],
     example: "shape: circle",
     values: [
       ["rounded", "rounded box (default)"],
       ["circle", "circle"],
+      ["vertical", "NOP: upright bar"],
+      ["horizontal", "NOP: flat bar"],
     ],
   },
   start: { detail: "start state (second outline)", on: ["state"], example: "start: true", values: [["true", "a start state"]] },
@@ -293,6 +297,55 @@ const ATTRS: Record<string, AttrInfo> = {
   "role-to": { detail: "role at the to end", on: ["edge"], example: "role-to: receiver" },
   display: { detail: "hide the drawn title", on: ["title"], example: "display: none", values: [["none", "keep the title, don't draw it"]] },
 };
+
+/** Flags a node kind takes (`marked`, `human`, …), with what they mean. */
+export function flagsFor(kind: string): [string, string][] {
+  return (KINDS[kind]?.flags ?? []).map((f): [string, string] => [f, FLAGS[f] ?? f]);
+}
+
+/** Attributes only some diagram types know (the rest: every type). */
+const ONLY_IN: Record<string, string[]> = {
+  "card-from": ["fmc-er"],
+  "card-to": ["fmc-er"],
+  "role-from": ["fmc-er"],
+  "role-to": ["fmc-er"],
+  "relation-at": ["fmc-er"],
+  "channel-at": ["fmc-block", "fmc-state", "fmc-petri"],
+  weight: ["fmc-petri"],
+  capacity: ["fmc-petri"],
+  responder: ["fmc-block"],
+  "r-marker": ["fmc-block"],
+  "human-size": ["fmc-block"],
+  "table-align": ["fmc-block"],
+  start: ["fmc-state"],
+};
+
+/** An attribute the context menu can offer for one element. */
+export interface StyleAttr {
+  key: string;
+  detail: string;
+  example: string;
+  /** Suggested values with a note. */
+  values: [string, string][];
+  ids: "node" | "ref" | "agent" | null;
+  color: boolean;
+}
+
+/**
+ * Attributes that apply to an element of `kind` (a node kind or "edge") in a diagram of `type`;
+ * NOP shape values only for NOPs, state shapes only for states / entities.
+ */
+export function styleAttrs(kind: string, type: string): StyleAttr[] {
+  const out: StyleAttr[] = [];
+  for (const [key, a] of Object.entries(ATTRS)) {
+    const fits = a.on.includes(kind) || (a.on.includes("any-node") && kind !== "edge" && kind !== "title");
+    if (!fits || (ONLY_IN[key] && !ONLY_IN[key]!.includes(type))) continue;
+    let values = key === "icon" ? [] : (a.values ?? []);
+    if (key === "shape") values = values.filter(([v]) => (kind === "nop") === (v === "vertical" || v === "horizontal"));
+    out.push({ key, detail: a.detail, example: a.example, values, ids: a.ids ?? null, color: values.some(([v]) => v.startsWith("#")) });
+  }
+  return out;
+}
 
 function colorValues(): [string, string][] {
   return [
@@ -557,6 +610,8 @@ function attrValues(key: string, s: Scan): Completion[] {
       for (const side of [...SIDES, "center", "middle"]) items.push({ label: side, insert: side, kind: "value", detail: `align the ${side} side` });
     }
   }
+  // Every attribute: back to the theme's value (drops earlier style rules' values).
+  items.push({ label: "default", insert: "default", kind: "value", detail: "theme value (undo styles above)" });
   return items;
 }
 

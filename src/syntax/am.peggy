@@ -121,6 +121,7 @@ Statement
   / Style
   / Node
   / Chain
+  / InlineDecl
   / Edge
 
 // ---------------------------------------------------------------- nodes
@@ -172,6 +173,7 @@ BlockItem
   / Style
   / Node
   / Chain
+  / InlineDecl
   / Edge
 
 // A Markdown table, one `| a | b |` row per line; `}` closes it on its own line.
@@ -233,6 +235,14 @@ Chain
       return hops.length > 1 || special(first) || hops.some((h) => special(h.group)) || hops.some((h) => h.group.loc.end.line > first.loc.start.line);
     } {
       return chainStatements(first, hops, error);
+    }
+
+// An inline declaration on its own (no arcs yet): `[t "T1" "T2"]`, `(p marked)`,
+// `[sub "S" { … }]`. Declares the node, as the full statement would.
+InlineDecl
+  = item:(InlineTransition / InlinePlace) {
+      if (item.decl.anonymous) error("An anonymous place () on its own can't be referred to: give it an id, (p), or use it in an arc chain");
+      return [item.decl];
     }
 
 ChainHop

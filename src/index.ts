@@ -1,5 +1,5 @@
 import { parse } from "./syntax/parser.js";
-import { buildModel, type Model, type ModelNode, type TitleBlock } from "./model.js";
+import { buildModel, type Model, type ModelNode, type TitleBlock, styleScopes } from "./model.js";
 import { AmError, error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
 import { iconBox, isCircle, sequenceLayout, isSmall, layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
 import { lucideIcon, iconSvg } from "./icons.js";
@@ -202,7 +202,7 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
     routes,
     measure: options.measureText ?? estimateTextWidth,
     edgeStyle: (r) =>
-      resolveStyle(theme, model.styles, r.edge.partition !== undefined ? "partition" : "edge", r.edge.id, r.edge.classes, r.edge.attrs),
+      resolveStyle(theme, model.styles, r.edge.partition !== undefined ? "partition" : "edge", r.edge.id, r.edge.classes, r.edge.attrs, styleScopes(model, r.edge.scope)),
     extend: (b) => {
       extents.push(b);
       // Keep a margin around content that sticks out of the layout.

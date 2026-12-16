@@ -143,6 +143,8 @@ export interface Edge {
   partition?: number;
   /** One of the arcs of an arc chain or list (`a -> b -> c`, `a, b -> c`). */
   chain?: true;
+  /** Set by the model: the node whose block the edge is written in (for scoped styles). */
+  scope?: string;
 }
 
 /** `title` styles the diagram title (`style title { display: none }`). */
@@ -153,6 +155,8 @@ export interface StyleRule {
   selector: StyleSelector;
   attrs: Attr[];
   loc: Range;
+  /** Set by the model: the node whose block the rule is written in (it applies only inside). */
+  scope?: string;
 }
 
 export interface TemplateParam {

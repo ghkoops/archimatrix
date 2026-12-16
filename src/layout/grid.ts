@@ -1,6 +1,6 @@
 import type { SizingProp } from "../syntax/ast.js";
 import { error, warning, type Diagnostic } from "../diagnostics.js";
-import { layoutChildren, layoutScope, partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope } from "../model.js";
+import { layoutChildren, layoutScope, partitionId, relationParticipants, type Model, type ModelNode, type ModelTable, type Scope, styleScopes } from "../model.js";
 import { resolveMatrix, type EllipsisDir, type Matrix } from "./matrix.js";
 import { buildShape, type Shape } from "./shape.js";
 import { estimateTextWidth, type MeasureText } from "../render/text.js";
@@ -499,7 +499,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   const outside = new Map<string, Box>();
 
   for (const n of model.nodes.values()) {
-    styles.set(n.id, resolveStyle(theme, model.styles, n.kind, n.id, n.classes, n.attrs));
+    styles.set(n.id, resolveStyle(theme, model.styles, n.kind, n.id, n.classes, n.attrs, styleScopes(model, n.parent?.id)));
   }
 
   const styleOf = (n: ModelNode) => styles.get(n.id)!;
@@ -553,8 +553,38 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   /** Wrapping width of a circle's label: about the inner square, at least the longest word. */
   const circleTextW = (n: ModelNode, d: number) => Math.max(longestWord(n), d * 0.75);
 
-  /** Minimum box size of a node. */
-  const minSize = (n: ModelNode, sizing: Sizing): { w: number; h: number } => {
+  /** Sizing of the scope a node sits in (`sizing` of the diagram and every enclosing node). */
+  const sizingOf = (n: ModelNode): Sizing => {
+    const chain: ModelNode[] = [];
+    for (let p = n.parent; p; p = p.parent) chain.unshift(p);
+    return chain.reduce((acc, p) => resolveSizing(p.sizing, acc), resolveSizing(model.sizing, null));
+  };
+
+  /**
+   * Minimum box size of a node: what its content needs, at least `min-width` / `min-height`
+   * (px, or the minimum size of the named nodes; nodes naming each other share the largest).
+   */
+  const minSize = (n: ModelNode, sizing: Sizing, seen = new Set<string>()): { w: number; h: number } => {
+    const need = contentSize(n, sizing);
+    if (isSmall(n)) return need;
+    const s = styleOf(n);
+    seen.add(n.id);
+    const of = (ids: string[], axis: "w" | "h") => {
+      let v = 0;
+      for (const id of ids) {
+        const o = model.nodes.get(id);
+        if (!o || seen.has(id) || isSmall(o)) continue;
+        const size = minSize(o, parentSizing.get(id) ?? sizingOf(o), new Set(seen));
+        // A transition is never narrower than PETRI.minTransition (see placeLeaf).
+        v = Math.max(v, axis === "w" && o.kind === "transition" && !o.children.length ? Math.max(size.w, PETRI.minTransition) : size[axis]);
+      }
+      return v;
+    };
+    return { w: Math.max(need.w, s.minWidth, of(s.minWidthOf, "w")), h: Math.max(need.h, s.minHeight, of(s.minHeightOf, "h")) };
+  };
+
+  /** Box size a node's content needs. */
+  const contentSize = (n: ModelNode, sizing: Sizing): { w: number; h: number } => {
     const padX = DEFAULTS.labelPadX * 2 + extraW(n);
     if (n.children.length) {
       const inner = tracks(n, sizing);
@@ -619,7 +649,8 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       // Petri net transitions: as wide as their text (up to the cell width), wrapped beyond that.
       const full = Math.max(0, ...wrap(n, Infinity).map((l) => lineWidth(l, s, measure)));
       const tw = Math.max(longestWord(n), Math.min(full, sizing.cellW - padX));
-      return { w: tw + padX, h: contentH(n, wrap(n, tw).length) + DEFAULTS.labelPadY * 2 };
+      // +1: rounding must not push the last word to a new line (as in placeLeaf).
+      return { w: tw + padX, h: contentH(n, wrap(n, tw + 1).length) + DEFAULTS.labelPadY * 2 };
     }
     const textW = Math.max(sizing.cellW - padX, longestWord(n));
     const lines = wrap(n, textW).length;

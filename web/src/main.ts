@@ -1,12 +1,14 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
-import { complete, filter, iconItems, matchedKeyword, type Completion, type CompletionResult } from "./complete.js";
+import { complete, filter, flagsFor, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
 import type { Run } from "../../src/render/rich.js";
 import {
+  addClass,
   applyEdits,
   attrValue,
+  CLASS_NAME,
   cellsOf,
   deleteEdge,
   deleteNode,
@@ -15,7 +17,10 @@ import {
   layoutOf,
   moveInGrid,
   readGrid,
+  removeClass,
   resizeInGrid,
+  flagsAt,
+  setFlag,
   setAttr,
   setLabel,
   stripTrailing,
@@ -1891,6 +1896,34 @@ function toggleCode(root: HTMLElement) {
 }
 
 /** The open panel (label, move or style) for the current target. */
+/** Style panel groups (attributes not listed here go to "Other"). */
+const STYLE_GROUPS: [string, string[]][] = [
+  ["Text", ["label", "font", "font-family", "font-size", "font-style", "font-weight"]],
+  ["Size", ["min-width", "min-height"]],
+  ["Align", ["align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle"]],
+  ["Route", ["route-x", "route-y", "channel-at", "relation-at"]],
+  ["Line and shape", ["stroke-width", "stroke-dasharray", "border", "corner-radius", "shape", "start", "human-size", "capacity", "table-align", "r-marker", "responder", "arrow"]],
+  ["Ends", ["card-from", "card-to", "role-from", "role-to", "weight"]],
+];
+/** Groups the user opened in the Style panel (kept across re-renders). */
+const ctxOpenGroups = new Set<string>();
+
+/** Classes defined with `style .name { … }`, with their attributes (for tooltips). */
+function definedClasses(text: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const m of text.matchAll(/^\s*style\s+\.([a-zA-Z_][\w-]*)\s*\{([^}]*)\}/gm)) {
+    const body = m[2]!.replace(/\/\/.*$/gm, "").replace(/\s*\n\s*/g, "; ").replace(/^[;\s]+|[;\s]+$/g, "");
+    out.set(m[1]!, out.has(m[1]!) ? `${out.get(m[1]!)}; ${body}` : body);
+  }
+  return out;
+}
+
+/** Edge names (`#name`) in the source; hex colors are not names. */
+function edgeNames(text: string): string[] {
+  const names = [...text.matchAll(/(?:^|[\s,])#([A-Za-z_]\w*)/gm)].map((m) => m[1]!).filter((n) => !/^[0-9a-fA-F]{3,8}$/.test(n));
+  return [...new Set(names)];
+}
+
 function renderPanel() {
   const info = ctxInfo();
   if (!info || !ctxPanel) {
@@ -2025,7 +2058,7 @@ function renderPanel() {
     return;
   }
   if (ctxPanel === "style") {
-    const keys = node ? ["fill", "stroke", "color"] : ["stroke", "color"];
+    const all = styleAttrs(node ? node.kind : "edge", diagramType(text));
     const attrs = node ? node.attrs : edge!.attrs;
     const from = node ? node.idEnd : edge!.after;
     const end = node ? node.end : edge!.end;
@@ -2040,12 +2073,77 @@ function renderPanel() {
       const a = own.attrs.find((x) => x.key === k);
       return a ? attrValue(text, a) : "";
     };
-    const NAMES: Record<string, string> = {
-      fill: "Fill",
-      stroke: "Line",
-      color: "Text",
+    const NAMES: Record<string, string> = { fill: "Fill", stroke: "Line", color: "Text" };
+    const keys = all.filter((a) => a.key in NAMES).map((a) => a.key);
+    const media = node && all.some((a) => a.key === "icon");
+    // Icon size and color sit with the icon (and, like it, go into a sequence row's own block).
+    const ICON_KEYS = ["icon-size", "icon-color"];
+    const shown = new Set([...keys, ...(media ? ["icon", "image", "icon-position", ...ICON_KEYS] : [])]);
+    const rest = all.filter((a) => !shown.has(a.key));
+    const grouped = STYLE_GROUPS.map(([title, ks]) => [title, ks.flatMap((k) => rest.filter((a) => a.key === k))] as const);
+    const other = rest.filter((a) => !STYLE_GROUPS.some(([, ks]) => ks.includes(a.key)));
+    if (other.length) grouped.push(["Other", other]);
+    // Suggestions: the attribute's values, node ids (and edge names) where it takes them, `default`.
+    const ids = (kind: StyleAttr["ids"]) => {
+      if (!kind) return [];
+      const nodes = map.nodes.filter((n) => n.id !== node?.id && (kind !== "agent" || n.kind === "agent")).map((n): [string, string] => [n.id, n.kind]);
+      return kind === "ref" ? [...nodes, ...edgeNames(text).map((e): [string, string] => [e, "named edge"])] : nodes;
     };
+    const row = (a: StyleAttr, forRow = false) => {
+      const v = forRow ? rowValue(a.key) : value(a.key);
+      const options = [...a.values, ...ids(a.ids), ["default", "theme value: undo style rules"] as [string, string]];
+      return `<div class="ctx-row wide${v ? " set" : ""}" data-attr="${a.key}"${forRow ? ' data-target="row"' : ""}>
+          <span class="ctx-label mono" title="${escapeHtml(a.detail)}">${a.key}</span>
+          <input class="ctx-input mono" data-key="${a.key}" list="ctx-dl-${a.key}" type="text" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(a.example.replace(/^[\w-]+:\s*/, "").split("   ")[0]!)}" value="${escapeHtml(v)}" aria-label="${a.key}: ${escapeHtml(a.detail)}" title="${escapeHtml(a.detail)}" />
+          <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Remove ${a.key}" title="Remove (style rules apply again)"><svg class="icon"><use href="#i-close" /></svg></button>
+          <datalist id="ctx-dl-${a.key}">${options.map(([o, d]) => `<option value="${escapeHtml(o)}">${escapeHtml(d)}</option>`).join("")}</datalist>
+        </div>`;
+    };
+    // Classes: the element's (removable) and the defined ones to add.
+    const mine = node ? node.classes : edge!.classes;
+    const defined = definedClasses(text);
+    const chainEdge = !!edge?.chain;
+    const classRow = `<div class="ctx-sub">Classes</div>
+      <div class="ctx-classes">${
+        mine
+          .map(
+            (c) =>
+              `<span class="ctx-chip${defined.has(c.name) ? "" : " undefined"}" title="${escapeHtml(defined.get(c.name) ?? "not defined: add style ." + c.name + " { … }")}">.${escapeHtml(c.name)}${
+                chainEdge ? "" : `<button type="button" data-unclass="${escapeHtml(c.name)}" aria-label="Remove class ${escapeHtml(c.name)}" title="Remove"><svg class="icon"><use href="#i-close" /></svg></button>`
+              }</span>`,
+          )
+          .join("") || `<span class="ctx-none">none</span>`
+      }</div>
+      ${
+        chainEdge
+          ? `<div class="ctx-foot">An arc chain's classes belong to all its arcs: edit them in the source</div>`
+          : `<div class="ctx-row wide"><span class="ctx-label">Add class</span>
+        <input class="ctx-input mono" data-key="add-class" list="ctx-dl-classes" type="text" spellcheck="false" autocomplete="off" placeholder="${defined.size ? "pick or type a name" : "name (define with style .name { … })"}" aria-label="Add a class" />
+        <span></span>
+        <datalist id="ctx-dl-classes">${[...defined]
+          .filter(([c]) => !mine.some((m) => m.name === c))
+          .map(([c, body]) => `<option value="${escapeHtml(c)}">${escapeHtml(body)}</option>`)
+          .join("")}</datalist></div>`
+      }`;
+    // Flags (`marked`, `human`, `stacked`, …): checkboxes. Inline transitions take none.
+    // Petri nets: `stacked` only on subnets and lanes; marked / stack / return only on plain places.
+    const subnet = !!node && map.nodes.some((n) => n.parent === node.id);
+    const flagOk = (f: string) =>
+      diagramType(text) !== "fmc-petri" || (f === "stacked" ? subnet || node!.kind === "lane" : node!.kind === "place" && !subnet);
+    const flagList = node && !(node.inline && node.kind !== "place") ? flagsFor(node.kind).filter(([f]) => flagOk(f)) : [];
+    const setFlags = node ? new Set(flagsAt(text, node.idEnd, node.end).flags.map((f) => f.flag)) : new Set<string>();
+    const flagRow = flagList.length
+      ? `<div class="ctx-sub">Flags</div><div class="ctx-flags">${flagList
+          .map(
+            ([f, d]) =>
+              `<label class="ctx-flag" title="${escapeHtml(d)}"><input type="checkbox" data-flag="${f}"${setFlags.has(f) ? " checked" : ""} /> <span class="mono">${f}</span></label>`,
+          )
+          .join("")}</div>`
+      : "";
     ctxPop.innerHTML = `<div class="ctx-head"><span>Style of <b>${escapeHtml(name)}</b></span></div>
+      ${flagRow}
+      ${classRow}
+      <div class="ctx-sub">Own attributes</div>
       ${keys
         .map((k) => {
           const v = value(k);
@@ -2058,41 +2156,85 @@ function renderPanel() {
           </div>`;
         })
         .join("")}
-      ${node ? mediaRows(rowValue) : ""}
-      <div class="ctx-foot">Writes <code>${keys.join(":</code>, <code>")}:</code>${node ? ", <code>icon:</code>, <code>image:</code>" : ""} into its block${
-        node ? "<br>Tip: drop a picture file on a node, or paste one into the editor" : ""
+      ${media ? mediaRows(rowValue) + all.filter((a) => ICON_KEYS.includes(a.key)).map((a) => row(a, true)).join("") : ""}
+      ${grouped
+        .filter(([, list]) => list.length)
+        .map(([title, list]) => {
+          const count = list.filter((a) => value(a.key)).length;
+          const open = ctxOpenGroups.has(title) || count > 0;
+          return `<details class="ctx-group" data-group="${title}"${open ? " open" : ""}><summary>${title}${count ? ` <span class="ctx-count">${count}</span>` : ""}</summary>${list.map((x) => row(x)).join("")}</details>`;
+        })
+        .join("")}
+      <div class="ctx-foot">Writes into its own block${own ? " (icon and picture: this row's)" : ""} · <code>default</code>: back to the theme value, ignoring style rules${
+        media ? "<br>Tip: drop a picture file on a node, or paste one into the editor" : ""
       }</div>`;
-    if (node) wireMediaRows(node.id, own ? (k, v) => setLabelAttr(node.id, own.index, k, v) : (k, v) => setNodeAttr(node.id, k, v));
+    const classDecl = () => {
+      const info = ctxInfo();
+      if (!info) return null;
+      return info.node
+        ? { from: info.node.idEnd, end: info.node.end, classes: info.node.classes }
+        : { from: info.edge!.after, end: info.edge!.end, classes: info.edge!.classes };
+    };
+    for (const box of ctxPop.querySelectorAll<HTMLInputElement>("input[data-flag]")) {
+      box.addEventListener("change", () => {
+        const n = ctxInfo()?.node;
+        if (n) applySourceEdits(setFlag(doc(), { from: n.idEnd, end: n.end }, box.dataset.flag!, box.checked));
+      });
+    }
+    const addField = ctxPop.querySelector<HTMLInputElement>('input[data-key="add-class"]');
+    const addIt = () => {
+      const v = addField!.value.trim().replace(/^\./, "");
+      if (!v) return;
+      if (!CLASS_NAME.test(v)) return toast(`"${v}" is not a class name (letters, digits, _ and -)`, "error");
+      const d = classDecl();
+      if (d) applySourceEdits(addClass(doc(), d, v));
+    };
+    addField?.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      addIt();
+    });
+    // Picking a suggestion from the list adds it right away.
+    addField?.addEventListener("input", (e) => {
+      if (!(e instanceof InputEvent) || e.inputType === "insertReplacementText") if (defined.has(addField.value.trim())) addIt();
+    });
+    for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-unclass]")) {
+      b.addEventListener("click", () => {
+        const c = classDecl()?.classes.find((x) => x.name === b.dataset.unclass);
+        if (c) applySourceEdits(removeClass(doc(), c));
+      });
+    }
+    if (media) wireMediaRows(node!.id, own ? (k, v) => setLabelAttr(node!.id, own.index, k, v) : (k, v) => setNodeAttr(node!.id, k, v));
+    for (const d of ctxPop.querySelectorAll<HTMLDetailsElement>("details.ctx-group")) {
+      d.addEventListener("toggle", () => (d.open ? ctxOpenGroups.add(d.dataset.group!) : ctxOpenGroups.delete(d.dataset.group!)));
+    }
     for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row[data-attr]")) {
       const key = row.dataset.attr!;
       const set = (v: string | null) => {
         const info = ctxInfo();
         if (!info) return;
+        // Icon size / color of a sequence row: in that row's block, like its icon.
+        if (row.dataset.target === "row" && own) return void setLabelAttr(info.node!.id, own.index, key, v);
         const d = info.node
-          ? {
-              from: info.node.idEnd,
-              end: info.node.end,
-              attrs: info.node.attrs,
-            }
-          : {
-              from: info.edge!.after,
-              end: info.edge!.end,
-              attrs: info.edge!.attrs,
-            };
+          ? { from: info.node.idEnd, end: info.node.end, attrs: info.node.attrs }
+          : { from: info.edge!.after, end: info.edge!.end, attrs: info.edge!.attrs };
         applySourceEdits(setAttr(doc(), d, key, v));
       };
-      row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
-      row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("input", (e) => {
+      const color = row.querySelector<HTMLInputElement>('input[type="color"]');
+      color?.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
+      color?.addEventListener("input", (e) => {
         row.querySelector<HTMLElement>(".ctx-swatch")!.style.setProperty("--swatch", (e.target as HTMLInputElement).value);
         row.querySelector(".ctx-swatch")!.classList.remove("empty");
       });
       const field = row.querySelector<HTMLInputElement>('input[type="text"]')!;
+      // Enter, leaving the field or picking a suggestion.
+      field.addEventListener("change", () => set(field.value.trim() || null));
       field.addEventListener("keydown", (e) => {
         if (e.key !== "Enter") return;
         e.preventDefault();
         set(field.value.trim() || null);
       });
-      row.querySelector("button")!.addEventListener("click", () => set(null));
+      row.querySelector("button.ctx-clear")!.addEventListener("click", () => set(null));
     }
     if (keepFocus) ctxPop.querySelector<HTMLElement>(`[data-key="${keepFocus}"]`)?.focus();
     return;

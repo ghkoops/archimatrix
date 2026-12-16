@@ -159,6 +159,8 @@ export const attrValue = (text: string, a: SourceAttr) =>
   text
     .slice(a.start, a.end)
     .replace(/^[^:]*:\s*/, "")
+    // The range may include the `;` that separates it from the next attribute.
+    .replace(/\s*;\s*$/, "")
     .trim();
 
 /**
@@ -190,6 +192,8 @@ export function setAttr(text: string, decl: { from: number; end: number; attrs: 
       const [s, e] = wholeLines(text, a.start, a.end);
       if (s !== a.start || e !== a.end) return { start: s, end: e, text: "" };
       // Inline: take a separating `;` (after, else before) with it.
+      // The range may already end with its `;`: then only the spaces after it.
+      if (text.slice(a.start, a.end).endsWith(";")) return { start: a.start, end: a.end + /^[ \t]*/.exec(text.slice(a.end))![0].length, text: "" };
       const after = /^\s*;[ \t]*/.exec(text.slice(a.end));
       if (after) return { start: a.start, end: a.end + after[0].length, text: "" };
       const before = /[ \t]*;\s*$/.exec(text.slice(0, a.start));
@@ -552,4 +556,127 @@ export function stripTrailing(text: string, keep = -1): { text: string; map: (po
     return pos - shift;
   };
   return { text: out, map };
+}
+
+// ------------------------------------------------------------------ classes
+
+/** The last top-level `{ … }` of a declaration, if it closes the declaration (its own block). */
+function ownBlock(text: string, from: number, end: number): { open: number; close: number } | null {
+  let depth = 0;
+  let open = -1;
+  let last: { open: number; close: number } | null = null;
+  for (let i = from; i < end; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const s = stringAt(text, i);
+      if (s) i = s.end - 1;
+    } else if (c === "/" && text[i + 1] === "/") {
+      while (i < end && text[i] !== "\n") i++;
+    } else if (c === "{") {
+      if (depth++ === 0) open = i;
+    } else if (c === "}" && depth > 0 && --depth === 0) last = { open, close: i };
+  }
+  return last && /^\s*$/.test(text.slice(last.close + 1, end)) ? last : null;
+}
+
+export const CLASS_NAME = /^[a-zA-Z_][a-zA-Z0-9_-]*$/;
+
+/**
+ * Add class `.name` to a declaration (head ends at `from`, declaration at `end`): after its last
+ * class, else before its own block, else at its end. Nothing if it already has it.
+ */
+export function addClass(text: string, decl: { from: number; end: number; classes: { name: string; start: number; end: number }[] }, name: string): Edit[] {
+  if (!CLASS_NAME.test(name) || decl.classes.some((c) => c.name === name)) return [];
+  const last = decl.classes[decl.classes.length - 1];
+  if (last) return [{ start: last.end, end: last.end, text: ` .${name}` }];
+  const block = ownBlock(text, decl.from, decl.end);
+  if (block) {
+    const space = /\s/.test(text[block.open - 1] ?? "") ? "" : " ";
+    return [{ start: block.open, end: block.open, text: `${space}.${name} ` }];
+  }
+  let at = decl.end;
+  while (at > decl.from && /\s/.test(text[at - 1]!)) at--;
+  return [{ start: at, end: at, text: ` .${name}` }];
+}
+
+/** Remove a class (`.name` as written) and the space before it. */
+export function removeClass(text: string, cls: { start: number; end: number }): Edit[] {
+  let start = cls.start;
+  while (start > 0 && (text[start - 1] === " " || text[start - 1] === "\t")) start--;
+  return [{ start, end: cls.end, text: "" }];
+}
+
+// ------------------------------------------------------------------ flags
+
+const FLAG_WORDS = new Set(["human", "stacked", "variant", "reified", "structure", "marked", "stack", "return"]);
+const SIDE_WORDS = new Set(["left", "right", "top", "bottom"]);
+
+/**
+ * The flags written in a declaration's head (after its id, among and after its labels, before
+ * its classes and its own block), and where a new flag goes: after the last label or flag.
+ */
+export function flagsAt(text: string, from: number, end: number): { flags: { flag: string; start: number; end: number }[]; insertAt: number } {
+  const flags: { flag: string; start: number; end: number }[] = [];
+  let insertAt = from;
+  const block = ownBlock(text, from, end);
+  const stop = block ? block.open : end;
+  let i = from;
+  const word = (at: number) => /^[A-Za-z_][\w-]*/.exec(text.slice(at, stop))?.[0] ?? "";
+  while (i < stop) {
+    const c = text[i]!;
+    if (/\s/.test(c)) i++;
+    else if (c === "/" && text[i + 1] === "/") while (i < stop && text[i] !== "\n") i++;
+    else if (c === '"') {
+      const s = stringAt(text, i);
+      i = s ? s.end : i + 1;
+      insertAt = Math.max(insertAt, i);
+    } else if (c === "{" || c === "(") {
+      // A row's block or a place of a compact sequence: skip to its close.
+      const close = c === "{" ? "}" : ")";
+      let depth = 0;
+      for (; i < stop; i++) {
+        if (text[i] === '"') {
+          const s = stringAt(text, i);
+          if (s) i = s.end - 1;
+        } else if (text[i] === c) depth++;
+        else if (text[i] === close && --depth === 0) break;
+      }
+      i++;
+    } else if (c === ".") break;
+    else {
+      const w = word(i);
+      if (!w) {
+        i++;
+        continue;
+      }
+      let e = i + w.length;
+      if (FLAG_WORDS.has(w)) {
+        // `human left`: the side belongs to the flag.
+        if (w === "human") {
+          const m = /^[ \t]+([a-z]+)/.exec(text.slice(e, stop));
+          if (m && SIDE_WORDS.has(m[1]!)) e += m[0].length;
+        }
+        flags.push({ flag: w, start: i, end: e });
+        insertAt = Math.max(insertAt, e);
+      }
+      i = e;
+    }
+  }
+  return { flags, insertAt };
+}
+
+/** Switch flag `flag` on or off in a declaration; `stack` and `return` exclude each other. */
+export function setFlag(text: string, decl: { from: number; end: number }, flag: string, on: boolean): Edit[] {
+  const { flags, insertAt } = flagsAt(text, decl.from, decl.end);
+  const has = flags.find((f) => f.flag === flag);
+  const cut = (f: { start: number; end: number }) => {
+    let s = f.start;
+    while (s > 0 && (text[s - 1] === " " || text[s - 1] === "\t")) s--;
+    return { start: s, end: f.end, text: "" };
+  };
+  if (!on) return has ? [cut(has)] : [];
+  if (has) return [];
+  const other = flag === "stack" ? "return" : flag === "return" ? "stack" : null;
+  const drop = flags.filter((f) => f.flag === other).map(cut);
+  return [...drop, { start: insertAt, end: insertAt, text: ` ${flag}` }];
 }

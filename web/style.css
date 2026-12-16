@@ -1652,6 +1652,122 @@ body.resizing.stacked {
   color: var(--on-surface-variant);
 }
 
+/* Style panel: one row per attribute, grouped in sections that fold. */
+.ctx-row.wide {
+  grid-template-columns: 104px 1fr 28px;
+}
+
+.ctx-row.wide .ctx-label {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-row.wide.set .ctx-label {
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+/* Flags: one checkbox each. */
+.ctx-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+}
+
+.ctx-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ctx-flag input {
+  margin: 0;
+  accent-color: var(--brand-amber);
+}
+
+/* Classes of the element: chips with a remove button. */
+.ctx-classes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ctx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+  background: var(--surface-low);
+  font: 12px var(--font-mono, monospace);
+}
+
+.ctx-chip.undefined {
+  border-style: dashed;
+  color: var(--on-surface-variant);
+}
+
+.ctx-chip button {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+}
+
+.ctx-chip button:hover {
+  color: var(--on-surface);
+}
+
+.ctx-chip .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.ctx-none {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+
+.ctx-group {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--surface-high);
+}
+
+.ctx-group > summary {
+  cursor: pointer;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+  user-select: none;
+}
+
+.ctx-group > summary:hover {
+  color: var(--on-surface);
+}
+
+.ctx-count {
+  display: inline-block;
+  min-width: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--brand-amber);
+  color: #1f2328;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
 /* Icon search below the icon field: preview, name, the keyword it was found by. */
 .icon-picker {
   max-height: 220px;

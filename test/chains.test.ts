@@ -189,3 +189,27 @@ describe("icons on compact sequences", () => {
     expect(model(src).model.nodes.get("t")!.labelAttrs!.map((a) => a?.[0]?.values[0] ?? null)).toEqual(["hammer", null]);
   });
 });
+
+describe("inline declarations on their own", () => {
+  it("declare the node without any arc, also inside a subnet", () => {
+    const src = `diagram fmc-petri "G"
+place a
+[sub "Game Server" {
+  [t "Upsert in DB" "Check / Prepare Configs"]
+}]
+(p marked)
+a -> sub
+t -> p
+`;
+    const { svg, diagnostics } = render(src);
+    expect(diagnostics).toEqual([]);
+    expect(svg).toContain('data-id="t"');
+    expect(svg).toContain('data-label="1"');
+    expect(format(src).text).toBe(src);
+  });
+
+  it("an anonymous place on its own is an error; Petri syntax errors name only ->", () => {
+    expect(render(`diagram fmc-petri "x"\n()\n`).diagnostics[0]!.message).toMatch(/anonymous place \(\) on its own/);
+    expect(render(`diagram fmc-petri "x"\na b\n`).diagnostics[0]!.message).toBe('Expected "," or arc (->) but "b" found.');
+  });
+});

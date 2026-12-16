@@ -1,5 +1,5 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
-import { kindHome, sequenceError, type Model, type ModelNode } from "../../model.js";
+import { kindHome, sequenceError, type Model, type ModelNode, styleScopes } from "../../model.js";
 import type { Box } from "../../layout/grid.js";
 import { START_INSET, centeredText, isCircle, storageRadius } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
@@ -40,7 +40,7 @@ export const fmcState: DiagramType = {
         out.push(error(f === "variant" ? `"variant" (dashed outline: structure variance) only exists in block diagrams (diagram fmc-block)` : `"${f}" is not available in state diagrams`, node.idLoc));
       }
     }
-    const starts = (n: ModelNode) => resolveStyle(defaultTheme, model.styles, "state", n.id, n.classes, n.attrs).start;
+    const starts = (n: ModelNode) => resolveStyle(defaultTheme, model.styles, "state", n.id, n.classes, n.attrs, styleScopes(model, n.parent?.id)).start;
     if (model.nodes.size && ![...model.nodes.values()].some(starts)) {
       out.push(warning(`No start state (mark one with { start: true })`));
     }
