@@ -152,7 +152,7 @@ function drawNode(g: Grid, n: ModelNode, layout: LayoutResult, model: Model) {
 function drawSequence(g: Grid, n: ModelNode, b: Box, layout: LayoutResult) {
   const s = layout.styles.get(n.id)!;
   const [c0, c1] = [col(b.x), col(b.x + b.w)];
-  const rows = sequenceRows(n.sequence!, Infinity, s, ASCII_MEASURE);
+  const rows = sequenceRows(n, Infinity, s, ASCII_MEASURE);
   const k = b.h / (rows.reduce((a, r) => a + r.h, 0) || 1);
   let y = b.y;
   rows.forEach((r, i) => {

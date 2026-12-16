@@ -84,6 +84,8 @@ export interface NodeDecl {
   labels: string[];
   /** A compact sequence with places between its transitions (`"T1" () "T2"`): labels and places in order. */
   sequence?: SequenceItem[];
+  /** Attributes of each label's row in a compact sequence (`"T1" { icon: x } "T2"`), by label index. */
+  labelAttrs?: (Attr[] | null)[];
   /** Declared inside an arc chain (`[t "T"]`, `(p)`). */
   inline?: true;
   /** An anonymous place in an arc chain (`()`): its id is generated (`()1`) and can't be written. */

@@ -109,28 +109,35 @@ function classify(ast: Diagram) {
   const chains = new Set<number>();
   /** Later lines of a chain written over several lines: indented one level more. */
   const continued = new Set<number>();
-  const spans = (loc: { start: { line: number }; end: { line: number } }) => {
-    for (let l = loc.start.line + 1; l <= loc.end.line; l++) continued.add(l);
-  };
+  /** Lines of inline nodes' multi-line `{ … }` bodies: indented as a block, not as a chain line. */
+  const bodies: [number, number][] = [];
+  const chainEdges: { start: number; end: number }[] = [];
   const walk = (stmts: Statement[]) => {
     for (const s of stmts) {
       if (s.kind === "table") for (const r of s.rows) trows.set(r.loc.start.line, r.cells);
       else if (s.kind === "template") walk(s.body);
       else if (s.kind === "node" && s.inline) {
         chains.add(s.loc.start.line);
+        if (s.loc.end.line > s.loc.start.line) bodies.push([s.loc.start.line + 1, s.loc.end.line]);
         walk(s.body);
       } else if (s.kind === "node") {
         nodes.add(s.loc.start.line);
         walk(s.body);
       } else if (s.kind === "edge" && s.chain) {
         chains.add(s.loc.start.line);
-        spans(s.loc);
+        chainEdges.push({ start: s.loc.start.line, end: s.loc.end.line });
       }
       else if (s.kind === "edge") edges.set(s.loc.start.line, { op: s.op });
       else if (s.kind === "layout") for (const r of s.rows) rows.add(r.loc.start.line);
     }
   };
   walk(ast.body);
+  // A chain's later lines, except those inside an inline node's body it does not start in.
+  const inBody = (l: number) => bodies.filter(([a, b]) => a <= l && l <= b);
+  for (const e of chainEdges) {
+    const own = inBody(e.start);
+    for (let l = e.start + 1; l <= e.end; l++) if (inBody(l).every((b) => own.includes(b))) continued.add(l);
+  }
   for (const line of [...chains, ...continued]) {
     nodes.delete(line);
     edges.delete(line);

@@ -1,10 +1,10 @@
 import { parse } from "./syntax/parser.js";
 import { buildModel, type Model, type ModelNode, type TitleBlock } from "./model.js";
 import { AmError, error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
-import { iconBox, isCircle, isSmall, layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
+import { iconBox, isCircle, sequenceLayout, isSmall, layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
 import { lucideIcon, iconSvg } from "./icons.js";
 import { routeEdges } from "./layout/route.js";
-import { applyAttrs, defaultTheme, resolveStyle, type Theme } from "./render/theme.js";
+import { applyAttrs, defaultTheme, resolveStyle, type Style, type Theme } from "./render/theme.js";
 import { drawTitleBlock, measureTitleBlock, type TitleBlockLayout } from "./render/titleblock.js";
 import { ASCII_MEASURE, asciiArt } from "./render/ascii.js";
 import { estimateTextWidth } from "./render/text.js";
@@ -306,21 +306,26 @@ function checkIcons(model: Model, layout: LayoutResult): Diagnostic[] {
 function withIcon(svg: string, n: ModelNode, ctx: RenderContext, options: RenderOptions): string {
   const s = ctx.layout.styles.get(n.id);
   const box = ctx.layout.boxes.get(n.id);
-  if (!s || !box || (!s.icon && !s.image) || iconless(n) || ctx.layout.shapes.has(n.id)) return svg;
-  const lines = ctx.layout.labels.get(n.id) ?? wrapRich(n.label, Infinity, s, ctx.measure);
-  const b = iconBox(n, s, box, lines, ctx.measure, isCircle(n, s));
-  if (!b) return svg;
-  let mark: string;
-  if (s.image) {
-    const href = options.resolveImage ? options.resolveImage(s.image) : s.image;
-    if (href === null) return svg;
-    mark = `<image${attrs({ href, x: b.x, y: b.y, width: b.w, height: b.h, preserveAspectRatio: "xMidYMid meet", class: "am-image" })}/>`;
-  } else {
-    const icon = lucideIcon(s.icon!);
-    if (!icon) return svg;
-    mark = iconSvg(icon, b.x, b.y, b.w, s.iconColor ?? s.stroke);
+  if (!s || !box || iconless(n) || ctx.layout.shapes.has(n.id)) return svg;
+  // A compact sequence: each row with an icon draws it (see sequenceRows).
+  const marks = n.sequence
+    ? sequenceLayout(n, box, s, ctx.measure).flatMap((r) => (r.icon ? [mark(r.icon, iconBox(n, r.icon, r.box, r.lines, ctx.measure, false))] : []))
+    : s.icon || s.image
+      ? [mark(s, iconBox(n, s, box, ctx.layout.labels.get(n.id) ?? wrapRich(n.label, Infinity, s, ctx.measure), ctx.measure, isCircle(n, s)))]
+      : [];
+  const all = marks.join("");
+  return all ? svg.replace(/<\/g>$/, `${all}</g>`) : svg;
+
+  function mark(st: Style, b: Box | null): string {
+    if (!b) return "";
+    if (st.image) {
+      const href = options.resolveImage ? options.resolveImage(st.image) : st.image;
+      if (href === null) return "";
+      return `<image${attrs({ href, x: b.x, y: b.y, width: b.w, height: b.h, preserveAspectRatio: "xMidYMid meet", class: "am-image" })}/>`;
+    }
+    const icon = lucideIcon(st.icon!);
+    return icon ? iconSvg(icon, b.x, b.y, b.w, st.iconColor ?? st.stroke) : "";
   }
-  return svg.replace(/<\/g>$/, `${mark}</g>`);
 }
 
 function checkPositionAttrs(model: Model): Diagnostic[] {

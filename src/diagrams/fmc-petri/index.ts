@@ -1,9 +1,9 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, type Model, type ModelNode } from "../../model.js";
 import type { Box } from "../../layout/grid.js";
-import { DEFAULTS, PETRI, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceRows } from "../../layout/grid.js";
+import { DEFAULTS, PETRI, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceLayout, LABEL_ATTRS } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
-import type { Style } from "../../render/theme.js";
+import { applyAttrs, defaultTheme, type Style } from "../../render/theme.js";
 import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
 import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
@@ -52,6 +52,13 @@ export const fmcPetri: DiagramType = {
         const items = node.sequence;
         const between = items.every((x, i) => typeof x === "string" || (typeof items[i - 1] === "string" && typeof items[i + 1] === "string"));
         if (!between) out.push(error(`A place in a compact sequence goes between two labels ("T1" () "T2")`, node.loc));
+        // A label's own block: only what its row draws (an icon or picture).
+        for (const a of (node.labelAttrs ?? []).flat()) {
+          if (!a) continue;
+          if (!LABEL_ATTRS.has(a.key)) {
+            out.push(error(`A label's block in a compact sequence takes only ${[...LABEL_ATTRS].join(", ")}; "${a.key}" goes into the transition's block`, a.loc));
+          } else applyAttrs(defaultTheme.styles.transition!, [a], out);
+        }
       }
       if (node.kind === "nop" && node.children.length) out.push(error(`A NOP cannot contain other nodes ("${node.id}")`, node.loc));
       for (const a of node.attrs) {
@@ -178,16 +185,14 @@ export const fmcPetri: DiagramType = {
     // Transition; several labels: a compact sequence of transitions directly on top of each other,
     // or with a place between two of them (`"T1" () "T2"`): then each run of transitions is a box.
     if (node.sequence) {
-      const rows = sequenceRows(node.sequence, box.w - DEFAULTS.labelPadX * 2, s, ctx.measure);
-      const total = rows.reduce((a, r) => a + r.h, 0);
-      const k = box.h / (total || 1);
+      const rows = sequenceLayout(node, box, s, ctx.measure);
       const cx = box.x + box.w / 2;
       const boxes: string[] = [];
       const content: string[] = [];
       let y = box.y;
       let runStart = box.y;
-      rows.forEach((row, i) => {
-        const h = row.h * k;
+      rows.forEach((row) => {
+        const h = row.box.h;
         if (row.place) {
           boxes.push(`<rect${attrs({ x: box.x, y: runStart, width: box.w, height: y - runStart })}${shapeAttrs(s)}/>`);
           const r = PETRI.place / 2;
@@ -208,7 +213,11 @@ export const fmcPetri: DiagramType = {
         } else {
           if (y > runStart) content.push(`<line${attrs({ x1: box.x, y1: y, x2: box.x + box.w, y2: y, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`);
           if (row.dots) content.push([-1, 0, 1].map((d) => `<circle${attrs({ cx, cy: y + h / 2 + d * 3.5, r: 1.2, fill: s.stroke })}/>`).join(""));
-          else content.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
+          else if (row.icon) {
+            // Text beside the icon (drawn with the node, see iconBox).
+            const t = centeredText(node, row.lines, row.icon, row.box, ctx.measure);
+            content.push(textBlock(row.lines, t.x, t.y, s, "middle"));
+          } else content.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
         }
         y += h;
       });

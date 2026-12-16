@@ -15,6 +15,22 @@
    * `#name` belong to their hop; `{ }` and classes after an inner hop to that hop, after the
    * last one (of a chain of several hops) to every arc.
    */
+  /**
+   * The node an arc meets when a chain runs into (or out of) a node declared in it: a subnet
+   * (`[s "S" { [a] -> () -> [b] }]`) is entered at its first node and left from its last.
+   */
+  function arcNode(item, out, port = true) {
+    let decl = item.decl;
+    if (!decl) return item.endpoint;
+    for (;;) {
+      const nodes = decl.body.filter((s) => s.kind === "node");
+      if (!nodes.length) break;
+      decl = out ? nodes[nodes.length - 1] : nodes[0];
+    }
+    const ep = decl === item.decl ? item.endpoint : { ...item.endpoint, id: decl.id };
+    return port ? ep : { ...ep, side: null, offset: null };
+  }
+
   function chainStatements(first, hops, fail) {
     const groups = [first, ...hops.map((h) => h.group)];
     const nodes = groups.flatMap((g) => g.items.filter((i) => i.decl).map((i) => i.decl));
@@ -29,7 +45,8 @@
       for (const a of from.items)
         for (const b of h.group.items)
           edges.push({
-            kind: "edge", from: a.endpoint, op: h.op, to: b.endpoint, label: h.label,
+            // An inline node's port is where arcs come in (or, at the chain's start, go out).
+            kind: "edge", from: arcNode(a, true, !a.decl || i === 0), op: h.op, to: arcNode(b, false), label: h.label,
             id: h.name ? h.name.id : null, idLoc: h.name ? h.name.loc : null,
             classes: classes.map((c) => c.class), classLocs: classes.map((c) => c.loc),
             attrs: [...all.attrs, ...own.attrs], loc: { ...h.loc, start: from.loc.start }, chain: true,
@@ -38,8 +55,26 @@
     return [...nodes, ...edges];
   }
 
+  /**
+   * Labels and places of a node (`"T1" { icon: x } () "T2"`). A `{ … }` right after a label
+   * styles that label's row in a compact sequence; after the last label with nothing following,
+   * it is the node's own block. Returns the parts as strings and places, the labels' blocks
+   * (`labelAttrs`, by label index, only when some label has one) and the node's block.
+   */
+  function splitParts(raw, followed, body) {
+    const parts = raw.map((p) => (p.text !== undefined ? p.text : p));
+    const blocks = raw.flatMap((p) => (p.text !== undefined ? [p.attrs] : []));
+    const last = blocks.length - 1;
+    if (last >= 0 && blocks[last] && !body && !followed && raw[raw.length - 1].text !== undefined) {
+      body = blocks[last];
+      blocks[last] = null;
+    }
+    return { parts, labelAttrs: blocks.some((b) => b) ? blocks : null, body };
+  }
+
   /** A node declared inside an arc chain: `[t "T"]` (transition), `[n nop]`, `(p "P" marked)` (place). */
-  function inlineNode(nodeKind, id, parts, mods, body, loc) {
+  function inlineNode(nodeKind, id, raw, mods, block, loc, followed = mods.length > 0) {
+    const { parts, labelAttrs, body } = splitParts(raw, followed, block);
     const labels = parts.filter((p) => typeof p === "string");
     const flags = mods.filter((m) => m.flag);
     const decl = {
@@ -51,6 +86,7 @@
       body: body ?? [], loc, inline: true,
     };
     if (parts.length !== labels.length) decl.sequence = parts;
+    if (labelAttrs) decl.labelAttrs = labelAttrs;
     return { decl, endpoint: { id: id.id, side: null, offset: null, loc } };
   }
 }}
@@ -90,12 +126,14 @@ Statement
 // ---------------------------------------------------------------- nodes
 
 Node
-  = kind:NodeKind _ id:IdWithLoc parts:(_ @(String / SequencePlace))* mods:(S @(Flag / ClassRef))* body:(_ @Block)? {
+  = kind:NodeKind _ id:IdWithLoc raw:(_ @(LabelPart / SequencePlace))* mods:(S @(Flag / ClassRef))* block:(_ @Block)? {
       const flags = mods.filter((m) => m.flag);
+      const { parts, labelAttrs, body } = splitParts(raw, mods.length > 0, block);
       const labels = parts.filter((p) => typeof p === "string");
       const sequence = parts.length !== labels.length ? { sequence: parts } : {};
       return {
         ...sequence,
+        ...(labelAttrs ? { labelAttrs } : {}),
         kind: "node", nodeKind: kind, id: id.id, idLoc: id.loc,
         label: labels[0] ?? null,
         labels,
@@ -106,6 +144,10 @@ Node
         body: body ?? [], loc: location(),
       };
     }
+
+// A label, with the attributes of its row in a compact sequence (`"T1" { icon: download }`).
+LabelPart
+  = text:String attrs:(_ @AttrBlock)? { return { text, attrs: attrs ?? null }; }
 
 // Only `agent` and `storage` are reserved; the other kinds can still be used as ids.
 NodeKind
@@ -201,15 +243,18 @@ ChainHop
 ChainGroup
   = head:ChainItem tail:(_ "," __ @ChainItem)* { return { items: [head, ...tail], loc: location() }; }
 
+// A port after an inline node (`[t "T"].top`) says where arcs meet it (see chainStatements).
 ChainItem
-  = InlineTransition
-  / InlinePlace
+  = item:(InlineTransition / InlinePlace) port:("." @Port)? {
+      if (port) item.endpoint = { ...item.endpoint, side: port.side, offset: port.offset };
+      return item;
+    }
   / endpoint:Endpoint { return { endpoint, decl: null }; }
 
 // [t "T"], [t "T1" () "T2"] (compact sequence), [n nop]: a transition (or NOP) declared here.
 InlineTransition
-  = "[" _ id:IdWithLoc parts:(_ @(String / SequencePlace))* nop:(S @"nop" !IdChar)? mods:(S @ClassRef)* body:(_ @Block)? _ "]" {
-      return inlineNode(nop ? "nop" : "transition", id, parts, mods, body, location());
+  = "[" _ id:IdWithLoc parts:(_ @(LabelPart / SequencePlace))* nop:(S @"nop" !IdChar)? mods:(S @ClassRef)* body:(_ @Block)? _ "]" {
+      return inlineNode(nop ? "nop" : "transition", id, parts, mods, body, location(), !!nop || mods.length > 0);
     }
 
 // (p), (p "P" marked { capacity: 2 }): a place declared here; (), ("P" marked): an anonymous one.

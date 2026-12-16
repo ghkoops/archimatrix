@@ -51,6 +51,8 @@ export interface ModelNode extends Scope {
    * between them where written (`"T1" () "T2"`); null otherwise.
    */
   sequence: SequenceItem[] | null;
+  /** Attributes of each label's row in a compact sequence (`"T1" { icon: x } "T2"`), by label index; null if none. */
+  labelAttrs: (Attr[] | null)[] | null;
   /** ER entity sets: `attribute "…"` lines (also shown in the label as `- …`). */
   attributes: string[];
   /** Style classes (`.name`), in order. */
@@ -250,6 +252,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
             table: null,
             attributes: [],
             sequence: s.sequence ?? (s.labels.length > 1 ? s.labels : null),
+            labelAttrs: s.labelAttrs ?? null,
             classes: s.classes,
             attrs: [],
             parent,
@@ -541,6 +544,7 @@ function instantiate(t: Template, values: Map<string, string>, prefix: string): 
             label: s.label === null ? null : text(s.label),
             labels: s.labels.map(text),
             ...(s.sequence ? { sequence: s.sequence.map((x) => (typeof x === "string" ? text(x) : x)) } : {}),
+            ...(s.labelAttrs ? { labelAttrs: s.labelAttrs.map((as) => as && as.map(attr)) } : {}),
             body: copy(s.body),
           };
         case "edge":

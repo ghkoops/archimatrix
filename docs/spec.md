@@ -492,8 +492,8 @@ render -> ready
 
 | node | drawn as |
 |---|---|
-| `transition t "Label"` | rectangle as wide as its text, centered in its cell; spanning several columns makes it a bar (fork/join) |
-| `transition t "T1" "T2" "Tn"` | compact sequence: the transitions directly on top of each other, no places between (`"..."` = a ⋮ row). Arcs come in at the top and leave at the bottom (ports pick other sides) |
+| `transition t "Label"` | rectangle as wide as its text, centered in its cell; as high as the rows it spans are sized (`cell`, `rows`), not stretched with them when a longer lane makes them taller; spanning several columns makes it a bar (fork/join) |
+| `transition t "T1" "T2" "Tn"` | compact sequence: the transitions directly on top of each other, no places between (`"..."` = a ⋮ row). Arcs come in at the top and leave at the bottom (ports pick other sides). A `{ … }` right after a label gives that transition its own icon or picture (`"Download" { icon: cloud-download } "Store" { icon: cloud-upload }`; only `icon`, `image`, `icon-position`, `icon-size`, `icon-color`). A block after the last label is the transition's own block, so its icon goes with the last label |
 | `transition t "T1" () "T2" (marked) "T3"` | compact sequence with places between some of its transitions: `()` a place, `(marked)` one with a token, each with arcs to the transitions above and below. They have no id (arcs from elsewhere can't reach them) and no layout cell |
 | `nop n` | NOP: a small empty bar |
 | `place p` | place (capacity 1): small circle; `marked` adds a token; a label is an annotation beside it (right; `label:` moves it) |
@@ -534,6 +534,8 @@ reply -> wait
 - **Lists**: `a, b -> t` (join) and `t -> c, d` (fork) make an arc for every pair.
 - **Styling arcs**: `{ … }` and classes after an inner node apply to the arc that ends there; after the last node of a chain of several hops, to every arc of the chain (`a -> t -> b .slow { weight: 2 }`).
 - **Inline declarations**: `[t "Label"]` declares a transition, `[t "T1" () "T2"]` a compact sequence, `[n nop]` a NOP, `(p "Annotation" marked)` a place, where they are used. They take what the full declaration takes, inside the brackets: flags, classes and a `{ … }` block (`(inbox { capacity: 5 })`, `[t "T" .hot { fill: #fff8e6 }]`). A bare id refers to a node declared elsewhere (`-> ready`). A place without an id is **anonymous**: `()`, `(marked)`, `("annotation" marked { capacity: 2 })`. Nothing else can refer to it, and it has no layout cell, so it only works in a scope without a layout (an error otherwise).
+- **Inline subnets**: `[s "Title" { … }]` (or `(s "Title" { … })`) holds a net of its own, which may be written with chains too. A chain runs into it at its first node and out of it from its last, so `(start) -> [s "Prepare" { [download "…"] -> () -> [build "…"] }] -> (done)` makes the arcs `start -> download` and `build -> done`. An arc that names the subnet's id elsewhere still ends at its border.
+- **Ports on inline nodes**: `[t "T"].top`, `(p).left`, `[s "S" { … }].top` set where the chain's arc comes into that node; on the first item of a chain, where the arc goes out. On a subnet the port applies to the inner node the chain enters.
 - Inline nodes belong to the scope the chain is written in and need a cell in its layout like any node, unless the scope has no layout: then its nodes stack **in one column**, in the order they first appear. Transitions there keep their own height, centered in their row. For nodes side by side (forks, joins) give the scope a layout.
 - Chains also work in the other diagram types (`a -> b -> c`, `a, b -o- c`); inline `[ ]` / `( )` declarations are Petri net nodes.
 - The formatter spaces chain lines but does not align them with the lines around.

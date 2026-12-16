@@ -165,16 +165,47 @@ export function smallSize(n: ModelNode, s: Style): { w: number; h: number } {
 export const isAngular = (n: ModelNode) => n.kind === "agent" || n.kind === "transition" || n.kind === "nop" || n.kind === "lane";
 
 /** A row of a compact sequence: a transition (wrapped text), a ⋮ row ("..."), or a place between two transitions. */
-export type SequenceRow = { lines: RichLine[]; h: number; dots: boolean; place: { marked: boolean } | null };
+/** `icon`: the style of a row with an icon or picture (beside its text), null for the others. */
+export type SequenceRow = { lines: RichLine[]; h: number; dots: boolean; place: { marked: boolean } | null; icon: Style | null };
 
-/** Rows of a compact sequence (T1, T2, …): wrapped text and minimum height of each. */
-export function sequenceRows(items: SequenceItem[], width: number, s: Style, measure: MeasureText): SequenceRow[] {
+/** Attributes a label's own block may set in a compact sequence (`"T1" { icon: download }`). */
+export const LABEL_ATTRS = new Set(["icon", "image", "icon-position", "icon-size", "icon-color"]);
+
+/**
+ * Rows of a compact sequence (T1, T2, …): wrapped text and minimum height of each. A label's own
+ * block (`"T1" { icon: download }`) gives its row an icon; the node's icon goes with the last
+ * label (its block follows it). An icon adds its room to its row.
+ */
+export function sequenceRows(n: ModelNode, width: number, s: Style, measure: MeasureText): SequenceRow[] {
+  const items = n.sequence ?? [];
+  const labels = items.filter((l) => typeof l === "string").length;
+  const plain = { ...s, icon: null, image: null };
+  let li = -1;
   return items.map((l) => {
     // A place: an arc down to it, the circle, an arc down to the next transition.
-    if (typeof l !== "string") return { lines: [], h: PETRI.place + PETRI.seqArc * 2, dots: false, place: { marked: l.marked } };
-    if (l.trim() === "...") return { lines: [], h: PETRI.dotsRow, dots: true, place: null };
-    const lines = wrapRich(l, width, s, measure);
-    return { lines, h: lines.length * s.fontSize * DEFAULTS.lineHeight + PETRI.seqPad * 2, dots: false, place: null };
+    if (typeof l !== "string") return { lines: [], h: PETRI.place + PETRI.seqArc * 2, dots: false, place: { marked: l.marked }, icon: null };
+    li++;
+    if (l.trim() === "...") return { lines: [], h: PETRI.dotsRow, dots: true, place: null, icon: null };
+    const own = n.labelAttrs?.[li] ?? null;
+    const rs = li === labels - 1 ? (own ? applyAttrs(s, own) : s) : own ? applyAttrs(plain, own) : null;
+    const ic = rs ? iconRoom(rs, true) : null;
+    const across = ic && (ic.side === "left" || ic.side === "right") ? ic.extra : 0;
+    const lines = wrapRich(l, width - across, s, measure);
+    let h = lines.length * s.fontSize * DEFAULTS.lineHeight;
+    if (ic) h = across ? Math.max(h, ic.size) : h + ic.extra;
+    return { lines, h: h + PETRI.seqPad * 2, dots: false, place: null, icon: rs && nodeIcon(rs) ? rs : null };
+  });
+}
+
+/** Rows of a compact sequence spread over its box (`box`: each row's part of it). */
+export function sequenceLayout(n: ModelNode, box: Box, s: Style, measure: MeasureText): (SequenceRow & { box: Box })[] {
+  const rows = sequenceRows(n, box.w - DEFAULTS.labelPadX * 2, s, measure);
+  const k = box.h / (rows.reduce((a, r) => a + r.h, 0) || 1);
+  let y = box.y;
+  return rows.map((r) => {
+    const b = { x: box.x, y, w: box.w, h: r.h * k };
+    y += b.h;
+    return { ...r, box: b };
   });
 }
 
@@ -539,8 +570,12 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     }
     if (n.sequence) {
       // Compact sequence: one row per transition, as wide as the widest.
-      const rows = sequenceRows(n.sequence, Infinity, s, measure);
-      const tw = Math.max(0, ...rows.flatMap((r) => r.lines.map((l) => lineWidth(l, s, measure))));
+      const rows = sequenceRows(n, Infinity, s, measure);
+      const room = (r: SequenceRow) => {
+        const ic = r.icon && iconRoom(r.icon, true);
+        return ic ? { size: ic.size, across: ic.side === "left" || ic.side === "right" ? ic.extra : 0 } : { size: 0, across: 0 };
+      };
+      const tw = Math.max(0, ...rows.map((r) => room(r).size), ...rows.flatMap((r) => r.lines.map((l) => lineWidth(l, s, measure) + room(r).across)));
       return { w: tw + DEFAULTS.labelPadX * 2, h: rows.reduce((a, r) => a + r.h, 0) };
     }
     if (isCircle(n, s)) {
@@ -655,6 +690,8 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   /** Box, label, radius (and table) of a leaf node with a rectangular area. */
   /** Leaf nodes spanning several columns (Petri net transitions then stretch into bars). */
   const wide = new Set<string>();
+  /** Height of the rows a leaf spans as sized (`cell`, `rows`, gaps), before stretching. */
+  const nominalH = new Map<string, number>();
   const placeLeaf = (child: ModelNode, area: Box) => {
     areas.set(child.id, area);
     const s0 = styleOf(child);
@@ -662,9 +699,11 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       // Petri net transitions are as wide as their text, centered in the cell.
       const min = minSize(child, parentSizing.get(child.id) ?? resolveSizing([], null));
       const w = Math.min(area.w, Math.max(min.w, PETRI.minTransition));
-      // They fill the cell's height; in a scope without a layout (rows stretched to line up
-      // with a longer lane) they keep their own height, centered.
-      const h = (child.parent ?? model).layout ? area.h : Math.min(area.h, min.h);
+      // They fill the height of the rows they span as sized; rows stretched further (to line up
+      // with a longer lane) don't stretch them, they stay centered. In a scope without a layout
+      // they keep their own height.
+      const nominal = (child.parent ?? model).layout ? (nominalH.get(child.id) ?? area.h) : 0;
+      const h = Math.min(area.h, Math.max(min.h, nominal));
       const box = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
       boxes.set(child.id, box);
       radii.set(child.id, 0);
@@ -991,6 +1030,9 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       } else {
         if (p.colSpan > 1) wide.add(child.id);
         else wide.delete(child.id);
+        let nh = (p.rowSpan - 1) * t.sizing.gapY;
+        for (let r = p.row; r < p.row + p.rowSpan; r++) nh += t.sizing.rows[r] ?? t.sizing.cellH;
+        nominalH.set(child.id, nh);
         // Leaf nodes fill their whole area, so everything in a row/column shares its size.
         placeLeaf(child, { x: bx, y: by, w: bw, h: bh });
       }

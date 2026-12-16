@@ -120,3 +120,70 @@ describe("chains over several lines", () => {
     expect(format(out).text).toBe(out);
   });
 });
+
+describe("inline subnets", () => {
+  it("take a chain in their { } block, indented as a block", () => {
+    const messy = 'diagram fmc-petri\n\n(s) -> [sub "Sub" {\n          [a "A"]\n-> ()\n -> [b "B"]\n        }]\n';
+    const out = 'diagram fmc-petri\n\n(s) -> [sub "Sub" {\n  [a "A"]\n    -> ()\n    -> [b "B"]\n}]\n';
+    expect(render(messy).diagnostics).toEqual([]);
+    expect(model(messy).model.nodes.get("a")!.parent!.id).toBe("sub");
+    expect(format(messy).text).toBe(out);
+    expect(format(out).text).toBe(out);
+  });
+});
+
+describe("chains through inline subnets", () => {
+  it("enter a subnet at its first node and leave it from its last", () => {
+    const { model: m } = model('diagram fmc-petri\n(s) -> [sub "Sub" {\n  [a "A"] -> () -> [b "B"]\n}] -> (e)\n');
+    expect(m.edges.map((e) => `${e.from.id}->${e.to.id}`)).toEqual(["a->()1", "()1->b", "s->a", "b->e"]);
+  });
+});
+
+describe("ports on inline nodes", () => {
+  const ports = (src: string) => model(src).model.edges.map((e) => `${e.from.id}.${e.from.side ?? "-"}->${e.to.id}.${e.to.side ?? "-"}`);
+  it("set where the chain comes in (at its start: where it goes out)", () => {
+    expect(ports("diagram fmc-petri\n[a].bottom -> (p).left -> [b].top -> (q)\n")).toEqual(["a.bottom->p.left", "p.-->b.top", "b.-->q.-"]);
+  });
+  it("on a subnet, apply to the node the chain enters", () => {
+    expect(ports('diagram fmc-petri\n(s) -> [sub "Sub" {\n  [a "A"] -> () -> [b "B"]\n}].top\n').at(-1)).toBe("s.-->a.top");
+  });
+});
+
+describe("icons on compact sequences", () => {
+  const icons = (src: string) => {
+    const r = render(src);
+    const svg = r.svg ?? "";
+    const g = svg.slice(svg.indexOf('<g data-id="t"'));
+    const texts = [...g.matchAll(/<tspan x="[\d.]+" y="([\d.]+)"[^>]*>([^<]*)</g)].map((m) => ({ y: Number(m[1]), text: m[2]! }));
+    const marks = [...g.matchAll(/<svg x="[\d.]+" y="([\d.]+)" width="24"/g)].map((m) => Number(m[1]));
+    return { texts, marks, diagnostics: r.diagnostics.map((d) => d.message) };
+  };
+
+  it("a label's own block gives its row an icon, above its text", () => {
+    const { texts, marks, diagnostics } = icons('diagram fmc-petri\ntransition t "First" { icon: cloud-download } "Second" { icon: cloud-upload }\n');
+    expect(diagnostics).toEqual([]);
+    expect(marks).toHaveLength(2);
+    const [first, second] = texts;
+    expect(marks[0]! + 24).toBeLessThan(first!.y - 8);
+    expect(first!.y).toBeLessThan(marks[1]!);
+    expect(marks[1]! + 24).toBeLessThan(second!.y - 8);
+  });
+
+  it("the transition's icon goes with the last label", () => {
+    const { texts, marks } = icons('diagram fmc-petri\ntransition t "First" "Second" .c { icon: cloud-download }\n');
+    expect(marks).toHaveLength(1);
+    expect(marks[0]!).toBeGreaterThan(texts[0]!.y);
+    expect(marks[0]! + 24).toBeLessThan(texts[1]!.y - 8);
+  });
+
+  it("a label's block takes only icon attributes", () => {
+    const { diagnostics } = icons('diagram fmc-petri\ntransition t "First" { fill: red } "Second"\n');
+    expect(diagnostics.join()).toContain(`"fill" goes into the transition's block`);
+  });
+
+  it("keeps the blocks when formatting", () => {
+    const src = 'diagram fmc-petri\n\n(s) -> [t "A" { icon: hammer } () "B" { icon: package }]\n';
+    expect(format(src).text).toBe(src);
+    expect(model(src).model.nodes.get("t")!.labelAttrs!.map((a) => a?.[0]?.values[0] ?? null)).toEqual(["hammer", null]);
+  });
+});
