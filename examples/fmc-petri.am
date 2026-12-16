@@ -124,9 +124,3 @@ style lane { color: #0969da }
 style .reply { stroke: #1a7f37; color: #1a7f37 }
 
 sizing { cell 120x28 gap 30 22 }
-
-titleblock {
-  project: Example Platform
-  description: Request handling with a mutex, a worker pool and result places.
-  date: 2026-12-15; version: 1.0
-}

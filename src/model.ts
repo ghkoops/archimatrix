@@ -324,7 +324,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       for (const a of e.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to ER diagrams (diagram fmc-er)`, a.loc));
     }
   }
-  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape", "responder"]);
+  const NODE_ONLY = new Set(["align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "human-size", "start", "shape", "responder", "icon", "image", "icon-position", "icon-size", "icon-color"]);
   for (const e of model.edges) {
     for (const a of e.attrs) {
       if (NODE_ONLY.has(a.key)) {

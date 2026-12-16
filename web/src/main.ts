@@ -20,6 +20,7 @@ import {
   type Edit,
 } from "./edit.js";
 import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
+import { iconNames, iconSvg, lucideIcon } from "../../src/icons.js";
 
 /**
  * archimatrix live editor: renders in the browser on every change (the library has no
@@ -864,6 +865,216 @@ function runAction(act: string) {
   }
 }
 
+// ------------------------------------------------------------------ icons and pictures
+
+const ICON_POSITIONS: [string, string][] = [
+  ["", "above the label (default)"],
+  ["bottom", "below the label"],
+  ["left", "left of the label"],
+  ["right", "right of the label"],
+  ["top left", "inside: top left"],
+  ["top right", "inside: top right"],
+  ["bottom left", "inside: bottom left"],
+  ["bottom right", "inside: bottom right"],
+  ["center", "inside: center"],
+];
+
+/** `<datalist>` of all Lucide icon names, created on first use. */
+function iconDatalist() {
+  if (document.getElementById("icon-names")) return;
+  const list = Object.assign(document.createElement("datalist"), { id: "icon-names" });
+  list.append(...iconNames().map((n) => Object.assign(document.createElement("option"), { value: n })));
+  document.body.append(list);
+}
+
+const unquote = (v: string) => v.replace(/^"([\s\S]*)"$/, "$1");
+
+/** Style panel rows for a node's icon, picture and their position. */
+function mediaRows(value: (key: string) => string): string {
+  iconDatalist();
+  const icon = value("icon");
+  const image = unquote(value("image"));
+  const pos = value("icon-position");
+  const glyph = icon ? lucideIcon(icon) : null;
+  const clear = (key: string, on: boolean) =>
+    `<button type="button" class="ctx-clear" data-clear="${key}" ${on ? "" : "disabled"} aria-label="Remove ${key}" title="Remove"><svg class="icon"><use href="#i-close" /></svg></button>`;
+  return `<div class="ctx-sub">Icon or picture</div>
+    <div class="ctx-row">
+      <span class="ctx-label">Icon</span>
+      <span class="ctx-thumb">${glyph ? iconSvg(glyph, 0, 0, 20, "currentColor") : ""}</span>
+      <input class="ctx-input mono" data-key="icon" type="text" list="icon-names" spellcheck="false" autocomplete="off" placeholder="Lucide name, e.g. database" value="${escapeHtml(icon)}" aria-label="Icon name" />
+      ${clear("icon", !!icon)}
+    </div>
+    <div class="ctx-row">
+      <span class="ctx-label">Picture</span>
+      <span class="ctx-thumb">${image ? `<img src="${escapeHtml(image)}" alt="" />` : ""}</span>
+      <button type="button" class="ctx-pick" data-key="image-pick">${image ? "Replace…" : "Choose file…"}</button>
+      ${clear("image", !!image)}
+    </div>
+    <div class="ctx-row">
+      <span class="ctx-label">Place</span>
+      <span></span>
+      <select class="ctx-input" data-key="icon-position" aria-label="Icon position">${ICON_POSITIONS.map(
+        ([v, d]) => `<option value="${v}"${v === pos || (!v && !pos) ? " selected" : ""}>${d}</option>`,
+      ).join("")}${pos && !ICON_POSITIONS.some(([v]) => v === pos) ? `<option selected>${escapeHtml(pos)}</option>` : ""}</select>
+      <span></span>
+    </div>`;
+}
+
+/** Set (or with null remove) an attribute of node `id`, as one undo step. */
+function setNodeAttr(id: string, key: string, value: string | null): boolean {
+  const n = currentMap()?.nodes.find((x) => x.id === id);
+  if (!n) return false;
+  return applySourceEdits(setAttr(source.value, { from: n.idEnd, end: n.end, attrs: n.attrs }, key, value));
+}
+
+function wireMediaRows(id: string) {
+  const icon = ctxPop.querySelector<HTMLInputElement>('[data-key="icon"]')!;
+  const applyIcon = () => {
+    const v = icon.value.trim();
+    if (v && !lucideIcon(v)) return toast(`No Lucide icon is called "${v}"`, "error");
+    setNodeAttr(id, "icon", v || null);
+  };
+  icon.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    applyIcon();
+  });
+  // Picking from the datalist fires a plain "input" (no key): apply when it is an exact name.
+  icon.addEventListener("input", (e) => {
+    if (!(e as InputEvent).inputType || (e as InputEvent).inputType === "insertReplacementText") {
+      if (lucideIcon(icon.value.trim())) applyIcon();
+    }
+  });
+  ctxPop.querySelector('[data-key="image-pick"]')!.addEventListener("click", () => {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/*" });
+    input.addEventListener("change", () => input.files?.[0] && void setNodePicture(id, input.files[0]));
+    input.click();
+  });
+  for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-clear]")) {
+    b.addEventListener("click", () => setNodeAttr(id, b.dataset.clear!, null));
+  }
+  ctxPop.querySelector<HTMLSelectElement>('[data-key="icon-position"]')!.addEventListener("change", (e) => {
+    setNodeAttr(id, "icon-position", (e.target as HTMLSelectElement).value || null);
+  });
+}
+
+/** Longest side of pictures put into the source (they become data URIs, so keep them small). */
+const MAX_PICTURE_PX = 256;
+const MAX_SVG_BYTES = 100_000;
+
+/** A picture file as a data URI: SVG as it is, other pictures scaled down to MAX_PICTURE_PX. */
+async function pictureDataUri(file: File): Promise<string> {
+  if (file.type === "image/svg+xml") {
+    if (file.size > MAX_SVG_BYTES) throw new Error(`the SVG is larger than ${MAX_SVG_BYTES / 1000} KB`);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    for (const b of bytes) bin += String.fromCharCode(b);
+    return `data:image/svg+xml;base64,${btoa(bin)}`;
+  }
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, MAX_PICTURE_PX / Math.max(bmp.width, bmp.height));
+  const canvas = Object.assign(document.createElement("canvas"), { width: Math.max(1, Math.round(bmp.width * k)), height: Math.max(1, Math.round(bmp.height * k)) });
+  canvas.getContext("2d")!.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  // Photos stay JPEG (much smaller); everything else PNG (keeps transparency).
+  return file.type === "image/jpeg" ? canvas.toDataURL("image/jpeg", 0.85) : canvas.toDataURL("image/png");
+}
+
+/** Put a picture file into node `id` as `image: "data:…"`. */
+async function setNodePicture(id: string, file: File) {
+  if (!file.type.startsWith("image/")) return toast(`"${file.name}" is not a picture`, "error");
+  let uri: string;
+  try {
+    uri = await pictureDataUri(file);
+  } catch (e) {
+    return toast(`Cannot use "${file.name}": ${(e as Error).message}`, "error");
+  }
+  if (setNodeAttr(id, "image", `"${uri}"`)) toast(`Picture set on "${id}" (${uri.length < 1024 ? "under 1" : Math.round(uri.length / 1024)} KB in the source)`);
+  else toast("Wait for the diagram to update, then try again", "error");
+}
+
+/** The first picture file of a drag or a paste, if any. */
+const pictureIn = (data: DataTransfer | null) => [...(data?.files ?? [])].find((f) => f.type.startsWith("image/")) ?? null;
+const hasFiles = (data: DataTransfer | null) => !!data && [...data.types].includes("Files");
+
+/** The innermost node declared around text offset `pos`. */
+function nodeAtOffset(pos: number) {
+  const map = currentMap();
+  let best: SourceMap["nodes"][number] | null = null;
+  for (const n of map?.nodes ?? []) if (n.start <= pos && pos <= n.end && (!best || n.end - n.start < best.end - best.start)) best = n;
+  return best;
+}
+
+/** Text offset under a point of the editor (monospace font, LINE_HEIGHT rows). */
+function offsetAtPoint(clientX: number, clientY: number): number {
+  const r = source.getBoundingClientRect();
+  const cs = getComputedStyle(source);
+  const g = document.createElement("canvas").getContext("2d")!;
+  g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  const charW = g.measureText("0".repeat(20)).width / 20;
+  const line = Math.max(0, Math.floor((clientY - r.top - parseFloat(cs.paddingTop) + source.scrollTop) / LINE_HEIGHT));
+  const col = Math.max(0, Math.round((clientX - r.left - parseFloat(cs.paddingLeft) + source.scrollLeft) / charW));
+  const lines = source.value.split("\n");
+  let pos = 0;
+  for (let i = 0; i < Math.min(line, lines.length - 1); i++) pos += lines[i]!.length + 1;
+  return pos + Math.min(col, lines[Math.min(line, lines.length - 1)]!.length);
+}
+
+// Drop a picture on a node of the preview.
+let dropTarget: Element | null = null;
+const markDrop = (el: Element | null) => {
+  dropTarget?.classList.remove("am-drop");
+  dropTarget = el;
+  el?.classList.add("am-drop");
+};
+panelPreview.addEventListener("dragover", (e) => {
+  if (!hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-id]") ?? null;
+  e.dataTransfer!.dropEffect = el ? "copy" : "none";
+  markDrop(el && preview.contains(el) ? el : null);
+});
+panelPreview.addEventListener("dragleave", (e) => {
+  if (!panelPreview.contains(e.relatedTarget as Node)) markDrop(null);
+});
+panelPreview.addEventListener("drop", (e) => {
+  if (!hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  const el = dropTarget;
+  markDrop(null);
+  const file = pictureIn(e.dataTransfer);
+  if (!file) return toast("Only picture files can be dropped here", "error");
+  if (!el) return toast("Drop the picture on a node", "error");
+  void setNodePicture(el.getAttribute("data-id")!, file);
+});
+
+// Drop or paste a picture into the editor: it goes to the node declared where it lands.
+source.addEventListener("dragover", (e) => {
+  if (!hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  e.dataTransfer!.dropEffect = "copy";
+});
+source.addEventListener("drop", (e) => {
+  const file = pictureIn(e.dataTransfer);
+  if (!hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  if (!file) return toast("Only picture files can be dropped here", "error");
+  if (!currentMap()) return toast("Wait for the diagram to update, then drop again", "error");
+  const n = nodeAtOffset(offsetAtPoint(e.clientX, e.clientY));
+  if (!n) return toast("Drop the picture on a node's declaration", "error");
+  void setNodePicture(n.id, file);
+});
+source.addEventListener("paste", (e) => {
+  const file = pictureIn(e.clipboardData);
+  if (!file) return;
+  e.preventDefault();
+  if (!currentMap()) return toast("Wait for the diagram to update, then paste again", "error");
+  const n = nodeAtOffset(source.selectionStart);
+  if (!n) return toast("Put the cursor in a node's declaration to paste a picture into it", "error");
+  void setNodePicture(n.id, file);
+});
+
 /** The open panel (label, move or style) for the current target. */
 function renderPanel() {
   const info = ctxInfo();
@@ -939,8 +1150,12 @@ function renderPanel() {
           </div>`;
         })
         .join("")}
-      <div class="ctx-foot">Writes <code>${keys.join(":</code>, <code>")}:</code> into its block</div>`;
-    for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row")) {
+      ${node ? mediaRows(value) : ""}
+      <div class="ctx-foot">Writes <code>${keys.join(":</code>, <code>")}:</code>${node ? ", <code>icon:</code>, <code>image:</code>" : ""} into its block${
+        node ? "<br>Tip: drop a picture file on a node, or paste one into the editor" : ""
+      }</div>`;
+    if (node) wireMediaRows(node.id);
+    for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row[data-attr]")) {
       const key = row.dataset.attr!;
       const set = (v: string | null) => {
         const info = ctxInfo();

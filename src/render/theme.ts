@@ -1,5 +1,6 @@
 import type { Attr, AttrValue, StyleRule } from "../syntax/ast.js";
 import { warning, type Diagnostic } from "../diagnostics.js";
+import { lucideIcon, similarIcons } from "../icons.js";
 
 export type LabelSide = "top" | "bottom" | "left" | "right" | "center";
 export type LabelAlign = "start" | "center" | "end";
@@ -63,7 +64,24 @@ export interface Style {
   roleTo: string | null;
   /** Title only: `display: none` hides it (it stays the SVG `<title>` and the title block's name). */
   display: "block" | "none";
+  /** Nodes: a Lucide icon by name (`icon: database`); null = none. */
+  icon: string | null;
+  /** Nodes: a picture (URL, data URI or, in the CLI, a file path); null = none. */
+  image: string | null;
+  /**
+   * Where the icon / picture sits: `beside` the label (the label block makes room for it), or
+   * `inside` the node at a fixed spot (`top left`, `center`, …), independent of the label.
+   */
+  iconPosition: IconPosition;
+  /** Icon / picture size in px; null = default (icon 24, picture 32). */
+  iconSize: number | null;
+  /** Icon stroke color; null = the node's stroke color. */
+  iconColor: string | null;
 }
+
+export type IconPosition =
+  | { kind: "beside"; side: "top" | "bottom" | "left" | "right" }
+  | { kind: "inside"; v: "top" | "middle" | "bottom"; h: "left" | "center" | "right" };
 
 /** `partition`: arcs and triangle of ER partitions (falls back to the edge style). */
 export type StyleTarget =
@@ -117,6 +135,11 @@ const base: Style = {
   cardTo: null,
   roleFrom: null,
   roleTo: null,
+  icon: null,
+  image: null,
+  iconPosition: { kind: "beside", side: "top" },
+  iconSize: null,
+  iconColor: null,
 };
 
 export const defaultTheme: Theme = {
@@ -143,7 +166,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -328,6 +351,44 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       case "font-family":
         s.fontFamily = a.values.join(" ");
         break;
+      case "icon": {
+        const name = String(first);
+        if (a.values.length > 1 || !lucideIcon(name)) {
+          const hint = similarIcons(name);
+          diagnostics?.push(
+            warning(`Unknown icon "${a.values.join(" ")}" (Lucide icon names, see lucide.dev/icons${hint.length ? `; did you mean ${hint.join(", ")}?` : ""})`, a.loc),
+          );
+          break;
+        }
+        s.icon = name;
+        break;
+      }
+      case "image":
+        s.image = String(first);
+        break;
+      case "icon-position": {
+        const pos = iconPosition(a.values.map(String));
+        if (!pos) {
+          diagnostics?.push(
+            warning(
+              `Invalid icon-position "${a.values.join(" ")}" (expected: top|bottom|left|right next to the label, or two words like top left, bottom center, middle right, or center: a spot inside the node)`,
+              a.loc,
+            ),
+          );
+          break;
+        }
+        s.iconPosition = pos;
+        break;
+      }
+      case "icon-size": {
+        const n = toNumber(first, NaN);
+        if (!(n > 0) || a.values.length > 1) diagnostics?.push(warning(`Invalid icon-size "${a.values.join(" ")}" (expected: a size in px)`, a.loc));
+        else s.iconSize = n;
+        break;
+      }
+      case "icon-color":
+        s.iconColor = String(first);
+        break;
       case "font": {
         // font: "Family" 12   |   font: 12   |   font: "Family"
         const size = a.values.find((v) => typeof v === "number");
@@ -339,6 +400,37 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
     }
   }
   return s;
+}
+
+/**
+ * `top|bottom|left|right`: next to the label. Two words (`top left`, `left top`, `bottom center`,
+ * `middle right`, `center center`) or `center` / `middle`: a spot inside the node.
+ */
+function iconPosition(words: string[]): IconPosition | null {
+  if (words.length === 1) {
+    const w = words[0]!;
+    if (w === "top" || w === "bottom" || w === "left" || w === "right") return { kind: "beside", side: w };
+    if (w === "center" || w === "middle") return { kind: "inside", v: "middle", h: "center" };
+    return null;
+  }
+  if (words.length !== 2) return null;
+  let v: "top" | "middle" | "bottom" | null = null;
+  let h: "left" | "center" | "right" | null = null;
+  const rest: string[] = [];
+  for (const w of words) {
+    if ((w === "top" || w === "bottom") && !v) v = w;
+    else if ((w === "left" || w === "right") && !h) h = w;
+    else if (w === "middle" && !v) v = "middle";
+    else rest.push(w);
+  }
+  // `center` fills whichever axis is still open.
+  for (const w of rest) {
+    if (w !== "center") return null;
+    if (!h) h = "center";
+    else if (!v) v = "middle";
+    else return null;
+  }
+  return v && h ? { kind: "inside", v, h } : null;
 }
 
 function toNumber(v: AttrValue | undefined, fallback: number): number {

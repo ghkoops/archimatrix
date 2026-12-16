@@ -1655,3 +1655,56 @@ body.resizing.stacked {
   background: rgb(224 161 0 / 0.18);
   opacity: 1;
 }
+
+/* Context menu: icon and picture rows; a node a picture is dragged over. */
+.ctx-sub {
+  margin: 12px 0 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--surface-high);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ctx-thumb {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  color: var(--on-surface);
+}
+
+.ctx-thumb:empty {
+  background: repeating-linear-gradient(45deg, var(--surface-container) 0 4px, var(--surface-lowest) 4px 8px);
+}
+
+.ctx-thumb img {
+  max-width: 24px;
+  max-height: 24px;
+}
+
+.ctx-pick {
+  height: 30px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface-lowest);
+  color: var(--on-surface);
+  font: 13px var(--font-body);
+  cursor: pointer;
+}
+
+.ctx-pick:hover {
+  background: var(--surface-container);
+}
+
+select.ctx-input {
+  height: 30px;
+  padding: 0 6px;
+}
+
+#preview .am-drop {
+  filter: drop-shadow(0 0 2px var(--brand-amber)) drop-shadow(0 0 6px var(--brand-amber));
+}

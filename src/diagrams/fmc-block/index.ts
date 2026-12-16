@@ -1,7 +1,7 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, sequenceError, type Model, type ModelNode } from "../../model.js";
 import type { Box, TableLayout } from "../../layout/grid.js";
-import { DEFAULTS, figure, labelBlock, labelPlacement, placeLabel, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
+import { DEFAULTS, figure, labelBlock, labelPlacement, labelTextArea, placeLabel, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
 import { attrs, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
@@ -328,8 +328,10 @@ function channelArc(ctx: RenderContext, route: RoutedEdge, s: Style): string {
  */
 export function label(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLine[], s: Style): string[] {
   const pl = labelPlacement(node, s);
-  const { bw, bh, tw, th } = labelBlock(node, lines, s, ctx.measure);
-  const { x: x0, y: y0 } = placeLabel(box, pl, bw, bh);
+  const block = labelBlock(node, lines, s, ctx.measure);
+  const { tw, th } = block;
+  // An icon next to the label takes one side of the block; text and figure use the rest.
+  const { x: x0, y: y0, w: bw, h: bh } = labelTextArea(node, lines, s, placeLabel(box, pl, block.bw, block.bh), block.bw, block.bh);
   const f = figure(s);
   // Horizontal alignment of text and figure inside the block.
   const alignX = (w: number) => (pl.align === "start" ? x0 : pl.align === "end" ? x0 + bw - w : x0 + (bw - w) / 2);

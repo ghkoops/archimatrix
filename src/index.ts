@@ -1,7 +1,8 @@
 import { parse } from "./syntax/parser.js";
-import { buildModel, type Model, type TitleBlock } from "./model.js";
-import { AmError, error, hasErrors, type Diagnostic } from "./diagnostics.js";
-import { layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
+import { buildModel, type Model, type ModelNode, type TitleBlock } from "./model.js";
+import { AmError, error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
+import { iconBox, isCircle, isSmall, layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
+import { lucideIcon, iconSvg } from "./icons.js";
 import { routeEdges } from "./layout/route.js";
 import { applyAttrs, defaultTheme, resolveStyle, type Theme } from "./render/theme.js";
 import { drawTitleBlock, measureTitleBlock, type TitleBlockLayout } from "./render/titleblock.js";
@@ -31,7 +32,15 @@ export interface SizeOptions {
   scale?: number;
 }
 
-export type RenderOptions = LayoutOptions & SizeOptions;
+export interface ImageOptions {
+  /**
+   * Turns the `image:` value of a node into the picture's address, e.g. a local file into a
+   * data URI (the CLI does this). Return null to leave it out. Default: used as it is.
+   */
+  resolveImage?: (href: string) => string | null;
+}
+
+export type RenderOptions = LayoutOptions & SizeOptions & ImageOptions;
 
 /** Displayed size for a natural size `w`×`h`. */
 export function outputSize(w: number, h: number, o: SizeOptions = {}): { width: number; height: number } {
@@ -83,6 +92,7 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
   for (const e of model.edges) applyAttrs(theme.styles.edge, e.attrs, diagnostics, "edge");
 
   const layout = layoutModel(model, options, diagnostics);
+  diagnostics.push(...checkIcons(model, layout));
   diagnostics.sort((a, b) => (a.range?.start.offset ?? Infinity) - (b.range?.start.offset ?? Infinity));
   return { model, layout, diagnostics };
 }
@@ -220,7 +230,7 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
           "start",
         )
       : "",
-    ...nodes.map((nd) => type.renderNode(ctx, nd, layout.boxes.get(nd.id)!)),
+    ...nodes.map((nd) => withIcon(type.renderNode(ctx, nd, layout.boxes.get(nd.id)!), nd, ctx, options)),
     ...layout.ellipses.map((e) => ellipsisDots(e, theme.styles.agent.stroke)),
   ];
   // data-edge: the edge's index in the model (declaration order), e.g. for linking it to its source line.
@@ -275,6 +285,44 @@ export type * from "./syntax/ast.js";
  * `channel-at` places a channel (block diagrams) or an edge's label; ER edges carry a relation
  * square instead, placed with `relation-at`. Each name belongs to its diagram types.
  */
+/** Nodes that draw no icon or picture: small symbols (channels, places, NOPs) and ER relations. */
+const iconless = (n: ModelNode) => isSmall(n) || n.kind === "relation";
+
+/** Warnings for `icon` / `image` where they are not drawn, or both on one node. */
+function checkIcons(model: Model, layout: LayoutResult): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  for (const n of model.nodes.values()) {
+    const s = layout.styles.get(n.id);
+    if (!s || (!s.icon && !s.image)) continue;
+    const at = n.attrs.find((a) => a.key === "icon" || a.key === "image")?.loc ?? n.idLoc;
+    if (iconless(n)) out.push(warning(`Icons and pictures are not drawn on ${n.kind === "relation" ? "relations" : `${n.kind}s`} ("${n.id}")`, at));
+    else if (layout.shapes.has(n.id)) out.push(warning(`Icons and pictures are not drawn on nodes with a non-rectangular area ("${n.id}")`, at));
+    else if (s.icon && s.image) out.push(warning(`"${n.id}" has both an icon and a picture; only the picture is drawn`, at));
+  }
+  return out;
+}
+
+/** Add the node's icon or picture (see `iconBox`) to its rendered group. */
+function withIcon(svg: string, n: ModelNode, ctx: RenderContext, options: RenderOptions): string {
+  const s = ctx.layout.styles.get(n.id);
+  const box = ctx.layout.boxes.get(n.id);
+  if (!s || !box || (!s.icon && !s.image) || iconless(n) || ctx.layout.shapes.has(n.id)) return svg;
+  const lines = ctx.layout.labels.get(n.id) ?? wrapRich(n.label, Infinity, s, ctx.measure);
+  const b = iconBox(n, s, box, lines, ctx.measure, isCircle(n, s));
+  if (!b) return svg;
+  let mark: string;
+  if (s.image) {
+    const href = options.resolveImage ? options.resolveImage(s.image) : s.image;
+    if (href === null) return svg;
+    mark = `<image${attrs({ href, x: b.x, y: b.y, width: b.w, height: b.h, preserveAspectRatio: "xMidYMid meet", class: "am-image" })}/>`;
+  } else {
+    const icon = lucideIcon(s.icon!);
+    if (!icon) return svg;
+    mark = iconSvg(icon, b.x, b.y, b.w, s.iconColor ?? s.stroke);
+  }
+  return svg.replace(/<\/g>$/, `${mark}</g>`);
+}
+
 function checkPositionAttrs(model: Model): Diagnostic[] {
   const er = model.type === "fmc-er";
   const all = [

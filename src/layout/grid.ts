@@ -10,6 +10,7 @@ import {
   defaultTheme,
   resolveStyle,
   type AlignSide,
+  type IconPosition,
   type LabelAlign,
   type LabelSide,
   type Style,
@@ -286,7 +287,26 @@ export function labelPlacement(n: ModelNode, s: Style): LabelPlacement {
   return { side: "top", align: left ? "start" : "center" };
 }
 
-/** Size of the label block: text lines plus the human figure next to them. */
+/** Icons and pictures in nodes: default sizes, gap to the label, inset from the outline. */
+export const ICON = { size: 24, imageSize: 32, gap: 6, inset: 8 };
+
+/** A node's icon or picture: its size and where it goes (null: the node has none). */
+export function nodeIcon(s: Style): { size: number; pos: IconPosition } | null {
+  if (!s.icon && !s.image) return null;
+  return { size: s.iconSize ?? (s.icon ? ICON.size : ICON.imageSize), pos: s.iconPosition };
+}
+
+/**
+ * Room an icon next to the label adds to the label block: `w` / `h` extra, and the minimum
+ * size of the block on the other axis. No gap when there is no text.
+ */
+function iconRoom(s: Style, hasText: boolean): { side: "top" | "bottom" | "left" | "right"; size: number; extra: number } | null {
+  const ic = nodeIcon(s);
+  if (!ic || ic.pos.kind !== "beside") return null;
+  return { side: ic.pos.side, size: ic.size, extra: ic.size + (hasText ? ICON.gap : 0) };
+}
+
+/** Size of the label block: text lines plus the human figure and an icon next to them. */
 export function labelBlock(
   n: ModelNode,
   lines: RichLine[],
@@ -297,9 +317,64 @@ export function labelBlock(
   const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
   const f = figure(s);
   const beside = n.humanSide === "left" || n.humanSide === "right";
-  const bw = beside ? tw + f.besideW : n.humanSide ? Math.max(tw, f.w) : tw;
-  const bh = beside ? Math.max(th, f.h) : th + (n.humanSide ? f.aboveH : 0);
+  let bw = beside ? tw + f.besideW : n.humanSide ? Math.max(tw, f.w) : tw;
+  let bh = beside ? Math.max(th, f.h) : th + (n.humanSide ? f.aboveH : 0);
+  const ic = iconRoom(s, lines.length > 0 || n.humanSide !== null);
+  if (ic?.side === "top" || ic?.side === "bottom") [bw, bh] = [Math.max(bw, ic.size), bh + ic.extra];
+  else if (ic) [bw, bh] = [bw + ic.extra, Math.max(bh, ic.size)];
   return { bw, bh, tw, th };
+}
+
+/**
+ * The part of a label block (top-left `at`, `bw`×`bh`) left for the text (and human figure)
+ * once an icon next to the label has taken its side.
+ */
+export function labelTextArea(n: ModelNode, lines: RichLine[], s: Style, at: { x: number; y: number }, bw: number, bh: number): Box {
+  const ic = iconRoom(s, lines.length > 0 || n.humanSide !== null);
+  const b = { x: at.x, y: at.y, w: bw, h: bh };
+  if (!ic) return b;
+  if (ic.side === "top") return { ...b, y: b.y + ic.extra, h: b.h - ic.extra };
+  if (ic.side === "bottom") return { ...b, h: b.h - ic.extra };
+  if (ic.side === "left") return { ...b, x: b.x + ic.extra, w: b.w - ic.extra };
+  return { ...b, w: b.w - ic.extra };
+}
+
+/** Center of a node's label text when the label sits in the middle of `box` (circles, transitions). */
+export function centeredText(n: ModelNode, lines: RichLine[], s: Style, box: Box, measure: MeasureText): { x: number; y: number } {
+  const { bw, bh } = labelBlock(n, lines, s, measure);
+  const a = labelTextArea(n, lines, s, placeLabel(box, { side: "center", align: "center" }, bw, bh), bw, bh);
+  return { x: a.x + a.w / 2, y: a.y + a.h / 2 };
+}
+
+/**
+ * Where a node's icon or picture goes: next to its label block (placed in `box` the way the
+ * renderers place labels), or at a spot inside `box` (circles: inside the inscribed square).
+ */
+export function iconBox(n: ModelNode, s: Style, box: Box, lines: RichLine[], measure: MeasureText, circle: boolean): Box | null {
+  const ic = nodeIcon(s);
+  if (!ic) return null;
+  const size = ic.size;
+  if (ic.pos.kind === "inside") {
+    const inner = circle ? { x: box.x + box.w * 0.1465, y: box.y + box.h * 0.1465, w: box.w * 0.707, h: box.h * 0.707 } : box;
+    const pad = circle ? 0 : ICON.inset;
+    const x = ic.pos.h === "left" ? inner.x + pad : ic.pos.h === "right" ? inner.x + inner.w - pad - size : inner.x + (inner.w - size) / 2;
+    const y = ic.pos.v === "top" ? inner.y + pad : ic.pos.v === "bottom" ? inner.y + inner.h - pad - size : inner.y + (inner.h - size) / 2;
+    return { x, y, w: size, h: size };
+  }
+  const pl = circle ? { side: "center" as const, align: "center" as const } : labelPlacement(n, s);
+  const { bw, bh } = labelBlock(n, lines, s, measure);
+  const at = placeLabel(box, pl, bw, bh);
+  const alongX = pl.align === "start" ? at.x : pl.align === "end" ? at.x + bw - size : at.x + (bw - size) / 2;
+  switch (ic.pos.side) {
+    case "top":
+      return { x: alongX, y: at.y, w: size, h: size };
+    case "bottom":
+      return { x: alongX, y: at.y + bh - size, w: size, h: size };
+    case "left":
+      return { x: at.x, y: at.y + (bh - size) / 2, w: size, h: size };
+    case "right":
+      return { x: at.x + bw - size, y: at.y + (bh - size) / 2, w: size, h: size };
+  }
 }
 
 /** Top-left corner of a `bw`×`bh` label block placed in `box` (padding included). */
@@ -371,10 +446,18 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   const lineH = (s: Style) => s.fontSize * DEFAULTS.lineHeight;
   /** Height of label text plus human figure, depending on where the figure sits. */
   const contentH = (n: ModelNode, lines: number) => {
-    const th = lines * lineH(styleOf(n));
-    const f = figure(styleOf(n));
-    if (n.humanSide === "left" || n.humanSide === "right") return Math.max(th, f.h);
-    return th + (n.humanSide ? f.aboveH : 0);
+    const s = styleOf(n);
+    const th = lines * lineH(s);
+    const f = figure(s);
+    const h = n.humanSide === "left" || n.humanSide === "right" ? Math.max(th, f.h) : th + (n.humanSide ? f.aboveH : 0);
+    const ic = iconRoom(s, h > 0);
+    if (!ic) return Math.max(h, insideIconH(s));
+    return ic.side === "top" || ic.side === "bottom" ? h + ic.extra : Math.max(h, ic.size);
+  };
+  /** An icon at a spot inside the node: the box is at least that tall (with its inset). */
+  const insideIconH = (s: Style) => {
+    const ic = nodeIcon(s);
+    return ic?.pos.kind === "inside" ? ic.size + ICON.inset * 2 - DEFAULTS.labelPadY * 2 : 0;
   };
   /**
    * Space a compound node reserves for its label on each side. Storages reserve the
@@ -393,8 +476,10 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     }
     return { ...r, bw, bh };
   };
-  const extraW = (n: ModelNode) =>
-    n.humanSide === "left" || n.humanSide === "right" ? figure(styleOf(n)).besideW : 0;
+  const extraW = (n: ModelNode) => {
+    const ic = iconRoom(styleOf(n), true);
+    return (n.humanSide === "left" || n.humanSide === "right" ? figure(styleOf(n)).besideW : 0) + (ic?.side === "left" || ic?.side === "right" ? ic.extra : 0);
+  };
   const wrap = (n: ModelNode, width: number) => {
     const s = styleOf(n);
     return wrapRich(n.label, width, s, measure, bulletOf(n));
@@ -459,7 +544,11 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       const tw = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
       const square = n.kind === "relation" ? RELATION.across + RELATION.gap : 0;
       const symbolW = n.kind === "relation" ? RELATION.along : 0;
-      const d = Math.hypot(Math.max(tw, symbolW), lines.length * lineH(s) + square) + DEFAULTS.labelPadY * 2 + (s.start ? START_INSET * 2 : 0);
+      const ic = iconRoom(s, lines.length > 0);
+      const across = ic?.side === "left" || ic?.side === "right" ? ic.extra : 0;
+      const along = ic?.side === "top" || ic?.side === "bottom" ? ic.extra : 0;
+      const d =
+        Math.hypot(Math.max(tw, symbolW) + across, lines.length * lineH(s) + square + along) + DEFAULTS.labelPadY * 2 + (s.start ? START_INSET * 2 : 0);
       return { w: d, h: d };
     }
     if (n.kind === "transition") {

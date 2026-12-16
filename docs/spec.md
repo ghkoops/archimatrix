@@ -181,6 +181,26 @@ storage orders "Orders" {
 - Cell text is 2px smaller than the node's font size.
 - `format` pads the cells into aligned columns.
 
+### Icons and pictures
+
+A node can show an icon from the [Lucide](https://lucide.dev/icons) set or a picture:
+
+```
+agent   web   "Web Server" { icon: server }                         // above the label
+storage db    "Orders"     { icon: database; icon-position: left }  // left of the label
+agent   api   "API"        { icon: webhook; icon-position: top right; icon-color: #0969da }
+agent   shop  "Shop"       { image: "logo.png"; icon-size: 40 }
+```
+
+- `icon: <name>`: a Lucide icon by its name on lucide.dev (`hard-drive`; case and dashes don't matter: `HardDrive` works too). An unknown name gives a warning with similar names. Drawn with the node's line color, or `icon-color`.
+- `image: "<address>"`: a picture: a URL or a `data:` URI. The CLI also takes a file path (relative to the `.am` file) and embeds the file (png, jpg, gif, webp, svg), so the SVG stands alone and PNG output shows it; pictures from URLs are not drawn in PNG output. With both `icon` and `image`, only the picture is drawn (warning). In the live editor, drop a picture file on a node in the preview (or on its declaration in the source), paste one with the cursor in a node's declaration, or use the node's context menu (Style → Picture): it goes into the source as a `data:` URI, scaled down to at most 256px (SVGs up to 100 KB as they are).
+- `icon-position`:
+  - `top` (default), `bottom`, `left`, `right`: next to the label. The label and the icon form one block, placed where the label goes (`label: …`); the node grows to fit it.
+  - two words, `top left`, `top center`, `top right`, `middle left`, `bottom right`, … (any order), or `center`: a fixed spot inside the node, 8px in from the outline, regardless of the label (it may overlap a long label). In circles the spot is inside the inscribed square.
+- `icon-size: <px>`: size of the (square) icon or picture; default 24 for icons, 32 for pictures. Pictures keep their aspect ratio inside it.
+- Available on agents, storages, states, entity sets, transitions and subnets, and lanes. Not drawn on small symbols (shared channels, places, NOPs) or relations (warning), nor on nodes with a non-rectangular (L/T/U) area. On edges the attributes have no effect (warning).
+- ASCII art leaves icons and pictures out (the node keeps the room for them).
+
 ## Edges
 
 ```
@@ -523,6 +543,11 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 | `align` | nodes: `align: <node> <top\|bottom\|left\|right\|center\|middle …>` moves those sides of a node's box onto the same sides of another node, e.g. `align: fleet_images top` (the other node may be nested elsewhere). `center` / `middle` line up the horizontal / vertical center instead and keep the box's own size (`align: ready center`); for these the box may also move into the empty cells (`.`) beside its cell area, across its whole span (a start state in row 1 next to a composite state spanning rows 1–2 centers on it when the cell below it is empty); where the box would leave that area it shrinks evenly on both sides. Per side: `align-top`, `align-bottom`, `align-left`, `align-right`, `align-center`, `align-middle: <node>`, so different sides can follow different nodes (`align-top: game_backups; align-bottom: fleet_images`). The box only shrinks within its own cell area; reaching outside it gives a warning. A node with children lays them out again inside its new box (a warning if they no longer fit); it cannot align with its own children or parents. Not available for non-rectangular (L/T/U) nodes. The other node can also be a port, `<node>.<side>[_<percent>]`, which stands for that point on its outline: `align: node_1.fleet_agent.right_75 middle` centers a node on the point where an edge from `right_75` leaves, so that edge runs straight. Small fixed-size nodes (channels, places, relation squares, NOPs) keep their size and move instead: the named side onto the other node's side (both of `top`/`bottom` or `left`/`right`: centered between them), `center` / `middle` onto its center; they too stay within their cell area. Edges: `align: <id>` puts the channel/label at the same height (vertical line) or x position (horizontal line) as the channel/label of the named edge (`#name`) or the center of the node `<id>`. `align: <node> <node>` puts it in the middle of the gap between the facing sides of the two nodes instead, e.g. `align: node game_files` for every line running from `node` down to `game_files`, wherever inside them the lines start and end (on an axis where the nodes overlap, halfway between their centers). It moves along the line, between the box borders it crosses; if the line has no matching point, the default position is kept. Unknown ids and circular references are errors. Node-only attributes (`align-top` …, `table-align`, `human-size`) give a warning on edges |
 | `corner-radius` | `corner-radius: 12`. On edges: rounded bends (default `8`; `0` = sharp). On storages: corner radius of the outline, capped at a pill (default: as round as possible). Agents are always angular; setting it on an agent gives a warning |
 | `human-size` | `human-size: 40` (height of the human figure in px, default `40`) |
+| `icon` | nodes: `icon: database`, a Lucide icon (see [Icons and pictures](#icons-and-pictures)) |
+| `image` | nodes: `image: "logo.png"`, a picture (URL, data URI; CLI: also a file path) |
+| `icon-position` | nodes: `top\|bottom\|left\|right` next to the label (default `top`), or a spot inside the node: `top left`, `bottom center`, `center`, … |
+| `icon-size` | nodes: icon / picture size in px (default `24` / `32`) |
+| `icon-color` | nodes: icon line color (default: the node's `stroke`) |
 | `shape` | state diagrams: `shape: rounded\|circle` for states (default `rounded`); `style state { shape: circle }` for all of them |
 | `start` | state diagrams: `start: true` marks a start state (second, thinner outline inside) |
 | `capacity` | Petri net places: `capacity: 5` (larger circle, `cap. 5` below), `capacity: inf` (double circle) |

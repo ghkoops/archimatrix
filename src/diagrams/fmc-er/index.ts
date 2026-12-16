@@ -1,7 +1,7 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, relationParticipants, sequenceError, type Model, type ModelNode } from "../../model.js";
 import type { Box } from "../../layout/grid.js";
-import { DEFAULTS, RELATION, isCircle, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
+import { DEFAULTS, RELATION, centeredText, isCircle, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
 import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
@@ -125,7 +125,8 @@ export const fmcEr: DiagramType = {
         const c = { x: sym.box.x + sym.box.w / 2, y: sym.box.y + sym.box.h / 2 };
         parts.push(square(c.x, c.y, s, ctx.theme.background, s.stroke, sym.op, sym.dir));
       } else {
-        parts.push(textBlock(lines, cx, cy, s, "middle"));
+        const t = centeredText(node, lines, s, box, ctx.measure);
+        parts.push(textBlock(lines, t.x, t.y, s, "middle"));
       }
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);

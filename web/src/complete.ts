@@ -4,6 +4,8 @@
  * blocks), so it also helps while the source does not parse. No DOM access: testable.
  */
 
+import { iconNames } from "../../src/icons.js";
+
 export type CompletionKind = "keyword" | "node" | "flag" | "operator" | "id" | "attribute" | "value" | "type" | "template" | "class" | "field" | "snippet";
 
 export interface Completion {
@@ -144,6 +146,8 @@ interface AttrInfo {
 }
 
 const NODE = ["any-node"];
+/** Nodes that draw an icon or picture (not channels, places, NOPs or relations). */
+const ICON_NODES = ["agent", "storage", "state", "entity", "transition", "lane"];
 const ATTRS: Record<string, AttrInfo> = {
   fill: { detail: "fill color", on: [...NODE], example: "fill: #eef3ff", values: colorValues() },
   stroke: { detail: "line color", on: [...NODE, "edge"], example: "stroke: #c0392b", values: colorValues() },
@@ -192,6 +196,33 @@ const ATTRS: Record<string, AttrInfo> = {
       ["center", ""],
     ],
   },
+  icon: {
+    detail: "Lucide icon (lucide.dev/icons), next to the label",
+    on: ICON_NODES,
+    example: "icon: database",
+    get values() {
+      return iconNames().map((n): [string, string] => [n, "Lucide icon"]);
+    },
+  },
+  image: { detail: "picture: URL or data URI (CLI: also a file path)", on: ICON_NODES, example: 'image: "logo.png"' },
+  "icon-position": {
+    detail: "next to the label (top|bottom|left|right) or a spot inside (top left …)",
+    on: ICON_NODES,
+    example: "icon-position: top right",
+    values: [
+      ["top", "above the label (default)"],
+      ["bottom", "below the label"],
+      ["left", "left of the label"],
+      ["right", "right of the label"],
+      ["top left", "inside, top left corner"],
+      ["top right", "inside, top right corner"],
+      ["bottom left", "inside, bottom left corner"],
+      ["bottom right", "inside, bottom right corner"],
+      ["center", "inside, in the middle"],
+    ],
+  },
+  "icon-size": { detail: "icon / picture size in px (default 24 / 32)", on: ICON_NODES, example: "icon-size: 32" },
+  "icon-color": { detail: "icon line color (default: the node's stroke)", on: ICON_NODES, example: "icon-color: #0969da", values: colorValues() },
   responder: { detail: "request/response channel toward this agent", on: ["channel"], ids: "agent", example: "responder: server" },
   "r-marker": { detail: "side of the R▶ marker", on: ["edge", "channel"], example: "r-marker: top", values: SIDES.map((s) => [s, ""]) },
   "channel-at": {

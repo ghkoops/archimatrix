@@ -2,7 +2,7 @@ import { watch, writeFileSync } from "node:fs";
 import { Args, Command, Flags } from "@oclif/core";
 import { format, render, renderAscii } from "../../index.js";
 import { svgToPng } from "../../png.js";
-import { displayName, readSource, report } from "../io.js";
+import { displayName, imageResolver, readSource, report } from "../io.js";
 
 export default class Render extends Command {
   static override summary = "Render an .am diagram to SVG, PNG or ASCII art.";
@@ -90,7 +90,8 @@ export default class Render extends Command {
         }
       }
       last = source;
-      const { svg, diagnostics } = render(source, size);
+      const resolveImage = imageResolver(args.file, outputs.some((o) => o.type === "png"), (m) => this.logToStderr(m));
+      const { svg, diagnostics } = render(source, { ...size, resolveImage });
       report(source, diagnostics, args.file);
       // Style hint only: never changes the exit code.
       if (formatted !== null && formatted !== source) {

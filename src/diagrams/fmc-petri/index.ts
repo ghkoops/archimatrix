@@ -1,7 +1,7 @@
 import { error, warning, type Diagnostic } from "../../diagnostics.js";
 import { kindHome, type Model, type ModelNode } from "../../model.js";
 import type { Box } from "../../layout/grid.js";
-import { DEFAULTS, RELATION, labelBlock, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceRows } from "../../layout/grid.js";
+import { DEFAULTS, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceRows } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
 import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
@@ -130,10 +130,10 @@ export const fmcPetri: DiagramType = {
       parts.push(rect(box));
       const pl = labelPlacement(node, s);
       const { bw, bh } = labelBlock(node, lines, s, ctx.measure);
-      const at = placeLabel(box, pl, bw, bh);
+      const a = labelTextArea(node, lines, s, placeLabel(box, pl, bw, bh), bw, bh);
       const anchor = pl.align === "start" ? "start" : pl.align === "end" ? "end" : "middle";
-      const tx = anchor === "start" ? at.x : anchor === "end" ? at.x + bw : at.x + bw / 2;
-      parts.push(textBlock(lines, tx, at.y + bh / 2, s, anchor));
+      const tx = anchor === "start" ? a.x : anchor === "end" ? a.x + a.w : a.x + a.w / 2;
+      parts.push(textBlock(lines, tx, a.y + a.h / 2, s, anchor));
       return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
     }
 
@@ -189,7 +189,8 @@ export const fmcPetri: DiagramType = {
         y += h;
       });
     } else {
-      parts.push(textBlock(lines, box.x + box.w / 2, box.y + box.h / 2, s, "middle"));
+      const t = centeredText(node, lines, s, box, ctx.measure);
+      parts.push(textBlock(lines, t.x, t.y, s, "middle"));
     }
     return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
   },
@@ -255,10 +256,10 @@ function laneParts(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLin
   const styled = lines.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, bold: true, italic: true })) }));
   const pl = labelPlacement(node, s);
   const { bw, bh } = labelBlock(node, lines, s, ctx.measure);
-  const at = placeLabel(box, pl, bw, bh);
+  const a = labelTextArea(node, lines, s, placeLabel(box, pl, bw, bh), bw, bh);
   const anchor = pl.align === "start" ? "start" : pl.align === "end" ? "end" : "middle";
-  const tx = anchor === "start" ? at.x : anchor === "end" ? at.x + bw : at.x + bw / 2;
-  if (node.label) out.push(textBlock(styled, tx, at.y + bh / 2, s, anchor));
+  const tx = anchor === "start" ? a.x : anchor === "end" ? a.x + a.w : a.x + a.w / 2;
+  if (node.label) out.push(textBlock(styled, tx, a.y + a.h / 2, s, anchor));
 
   const siblings = (node.parent?.children ?? ctx.model.children).filter((c) => c.kind === "lane" && c !== node);
   const boxes = siblings.map((c) => ctx.layout.boxes.get(c.id)).filter((b): b is Box => !!b);
