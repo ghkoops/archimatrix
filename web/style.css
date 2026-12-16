@@ -578,9 +578,9 @@ body.resizing.stacked {
 
 #gutter {
   flex: none;
-  min-width: 48px;
+  min-width: 56px;
   padding-left: 8px;
-  padding-right: 12px;
+  padding-right: 20px;
   overflow: hidden;
   text-align: right;
   color: var(--outline);
@@ -590,8 +590,9 @@ body.resizing.stacked {
 }
 
 #gutter div {
-  margin: 0 -12px 0 -8px;
-  padding: 0 12px 0 8px;
+  position: relative;
+  margin: 0 -20px 0 -8px;
+  padding: 0 20px 0 8px;
 }
 
 #gutter .current {
@@ -1020,7 +1021,8 @@ body.resizing.stacked {
 
 /* ------------------------------------------------------------------ dialog */
 
-#confirm-dialog {
+#confirm-dialog,
+#settings-dialog {
   width: min(420px, calc(100vw - 32px));
   padding: 20px;
   border: 1px solid var(--outline-variant);
@@ -1030,11 +1032,13 @@ body.resizing.stacked {
   box-shadow: 0 20px 25px -5px rgb(0 0 0 / 0.15), 0 8px 10px -6px rgb(0 0 0 / 0.1);
 }
 
-#confirm-dialog[open] {
+#confirm-dialog[open],
+#settings-dialog[open] {
   animation: dialog-in 160ms cubic-bezier(0.2, 0, 0, 1);
 }
 
-#confirm-dialog::backdrop {
+#confirm-dialog::backdrop,
+#settings-dialog::backdrop {
   background: rgb(8 13 17 / 0.35);
 }
 
@@ -1045,7 +1049,8 @@ body.resizing.stacked {
   }
 }
 
-#confirm-dialog h2 {
+#confirm-dialog h2,
+#settings-dialog h2 {
   margin: 0 0 6px;
   font-family: var(--font-display);
   font-size: 17px;
@@ -1707,4 +1712,128 @@ select.ctx-input {
 
 #preview .am-drop {
   filter: drop-shadow(0 0 2px var(--brand-amber)) drop-shadow(0 0 6px var(--brand-amber));
+}
+
+/* ------------------------------------------------------------------ editor: folding, braces */
+
+/* Fold toggles in the gutter: shown on hover, always for folded lines. */
+#gutter .fold-toggle {
+  position: absolute;
+  top: 0;
+  right: 3px;
+  width: 14px;
+  height: 22px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--state);
+}
+
+#gutter:hover .fold-toggle,
+#gutter .fold-toggle.closed {
+  opacity: 1;
+}
+
+#gutter .fold-toggle::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 4px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+#gutter .fold-toggle.closed::before {
+  top: 8px;
+  left: 2px;
+  transform: rotate(-45deg);
+}
+
+#gutter .fold-toggle:hover {
+  color: var(--on-surface);
+}
+
+/* A folded body: the `…` in the text. */
+#highlight .fold-mark {
+  border-radius: var(--r-sm);
+  background: var(--surface-high);
+  box-shadow: 0 0 0 1px var(--outline-variant);
+  color: var(--on-surface-variant);
+}
+
+/* The braces of the block at the cursor, and the guide between them (under the textarea). */
+.brace-mark,
+.brace-guide {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.brace-mark {
+  height: 22px;
+  border-radius: 3px;
+  background: rgb(224 161 0 / 0.12);
+}
+
+.brace-mark.direct {
+  background: rgb(224 161 0 / 0.28);
+  box-shadow: inset 0 0 0 1px rgb(224 161 0 / 0.7);
+}
+
+.brace-guide {
+  width: 0;
+  border-left: 1px solid rgb(224 161 0 / 0.55);
+}
+
+/* Settings */
+#settings-dialog h3 {
+  margin: 14px 0 6px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+
+.shortcut-key {
+  min-width: 92px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface-low);
+  color: var(--on-surface);
+  font: 500 12px var(--font-mono);
+  cursor: pointer;
+}
+
+.shortcut-key:hover {
+  background: var(--surface-container);
+}
+
+.shortcut-key.none {
+  color: var(--outline);
+}
+
+.shortcut-key.recording {
+  border-color: var(--brand-amber);
+  background: var(--amber-container);
+  color: var(--on-amber-container);
+}
+
+.settings-hint {
+  margin: 12px 0 20px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 18px;
 }

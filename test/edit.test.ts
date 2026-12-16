@@ -13,6 +13,7 @@ import {
   setLabel,
   trimGrid,
   writeGrid,
+  stripTrailing,
 } from "../web/src/edit.js";
 import { describe } from "../web/src/sourcemap.js";
 
@@ -175,5 +176,18 @@ agent b "B" {
     expect(out).toContain("layout {\n  b  b_2\n}");
     parses(out);
     expect(describe(out).map!.nodes.map((n) => n.id)).toEqual(expect.arrayContaining(["b_2", "w_2", "q_2"]));
+  });
+});
+
+group("stripTrailing", () => {
+  it("removes whitespace at line ends, keeping what is before `keep` and mapping offsets", () => {
+    const text = "a  \nb \t\n  \nc";
+    const out = stripTrailing(text);
+    expect(out.text).toBe("a\nb\n\nc");
+    expect(out.map(text.indexOf("b"))).toBe(2);
+    expect(out.map(text.indexOf("c"))).toBe(5);
+    const kept = stripTrailing(text, 2);
+    expect(kept.text).toBe("a \nb\n\nc");
+    expect(kept.map(2)).toBe(2);
   });
 });

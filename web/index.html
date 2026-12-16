@@ -41,6 +41,8 @@
       <symbol id="i-palette" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3-4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm3 4a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></symbol>
       <symbol id="i-grid" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3v18h18V3H3zm8 16H5v-6h6v6zm0-8H5V5h6v6zm8 8h-6v-6h6v6zm0-8h-6V5h6v6z"/></symbol>
       <symbol id="i-delete" viewBox="0 0 24 24"><path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></g></symbol>
+      <symbol id="i-undo" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></g></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path fill="currentColor" d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
     </svg>
 
@@ -76,6 +78,7 @@
         </div>
 
         <div class="bar-group">
+          <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" title="Settings: keyboard shortcuts"><svg class="icon"><use href="#i-settings" /></svg></button>
           <button id="docs-btn" class="btn" type="button" aria-expanded="false" aria-controls="spec-drawer">
             <svg class="icon muted"><use href="#i-book" /></svg>
             <span>Docs</span>
@@ -241,6 +244,20 @@
           <div class="dialog-actions">
             <button class="btn" value="cancel" autofocus>Cancel</button>
             <button class="btn primary" value="ok" id="confirm-ok"></button>
+          </div>
+        </form>
+      </dialog>
+
+      <!-- Settings: keyboard shortcuts (kept in localStorage). -->
+      <dialog id="settings-dialog" aria-labelledby="settings-title">
+        <form method="dialog">
+          <h2 id="settings-title">Settings</h2>
+          <h3>Keyboard shortcuts</h3>
+          <div id="shortcut-list"></div>
+          <p class="settings-hint">Click a shortcut, then press the new keys. Esc cancels, Backspace removes the shortcut. Saved in this browser.</p>
+          <div class="dialog-actions">
+            <button type="button" class="btn" id="shortcuts-reset">Reset all</button>
+            <button class="btn primary" value="close">Done</button>
           </div>
         </form>
       </dialog>

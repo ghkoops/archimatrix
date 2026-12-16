@@ -15,12 +15,33 @@ import {
   resizeInGrid,
   setAttr,
   setLabel,
+  stripTrailing,
   trimGrid,
   writeGrid,
   type Edit,
 } from "./edit.js";
 import type { RenderRequest, RenderResult, SourceMap } from "./worker.js";
 import { iconNames, iconSvg, lucideIcon } from "../../src/icons.js";
+import {
+  MARK,
+  blocks,
+  braceMatch,
+  bracePairs,
+  buildView,
+  diff,
+  expand,
+  foldedRanges,
+  remapRanges,
+  shiftFolds,
+  toDoc,
+  toView,
+  toggleComment,
+  type Block,
+  type Fold,
+  type Pair,
+  type Range,
+} from "./fold.js";
+import { COMMANDS, DEFAULTS, commandFor, fromEvent, loadKeyboardLayout, loadShortcuts, same, saveShortcuts, shortcutLabel, type Command } from "./shortcuts.js";
 
 /**
  * archimatrix live editor: renders in the browser on every change (the library has no
@@ -40,6 +61,52 @@ const specDrawer = $<HTMLElement>("spec-drawer");
 const problems = $<HTMLDivElement>("problems");
 const diagnosticsEl = $<HTMLDivElement>("diagnostics");
 const statusBadge = $<HTMLButtonElement>("status-badge");
+
+// ------------------------------------------------------------------ editor: folded text
+// The textarea shows the "view": the source with folded block bodies replaced by a marker
+// (see fold.ts). doc() is the real source; the rest of the editor works with it.
+
+let folds: Fold[] = [];
+/** The textarea text `folds` belong to. */
+let foldedView = "";
+/** The folds of each text the textarea had, so undo and redo bring folded bodies back. */
+const foldHistory = new Map<string, Fold[]>();
+/** Folds for the next change of the textarea's text (made by applyView). */
+let pendingFolds: Fold[] | null = null;
+let docCache = { view: "", folds, text: "" };
+
+function rememberFolds(view: string) {
+  foldHistory.delete(view);
+  foldHistory.set(view, folds);
+  if (foldHistory.size > 300) foldHistory.delete(foldHistory.keys().next().value!);
+}
+
+/** Bring the folds up to date with the textarea's text. */
+function syncFolds(inputType = "") {
+  const view = source.value;
+  if (pendingFolds) folds = pendingFolds;
+  else if (view !== foldedView) folds = (inputType.startsWith("history") && foldHistory.get(view)) || shiftFolds(foldedView, view, folds);
+  pendingFolds = null;
+  foldedView = view;
+  rememberFolds(view);
+}
+// Before every other input listener (capture, and registered first).
+source.addEventListener("input", (e) => syncFolds((e as InputEvent).inputType ?? ""), true);
+
+/** The source: the textarea's text with the folded bodies put back. */
+function doc(): string {
+  if (source.value !== foldedView) syncFolds();
+  if (docCache.view !== source.value || docCache.folds !== folds) {
+    docCache = { view: source.value, folds, text: folds.length ? expand(source.value, folds) : source.value };
+  }
+  return docCache.text;
+}
+
+/** The selection in the source. */
+const selFrom = () => (doc(), toDoc(source.selectionStart, folds));
+const selTo = () => (doc(), toDoc(source.selectionEnd, folds));
+/** View (textarea) offset of a source offset (inside a folded body: its marker). */
+const viewPos = (pos: number) => (doc(), toView(pos, folds).pos);
 
 declare const __VERSION__: string; // set by web/build.mjs from package.json
 $("version").textContent = `v${__VERSION__}`;
@@ -131,27 +198,27 @@ function show(r: RenderResult) {
 }
 
 function update() {
-  const text = source.value;
+  const text = doc();
   localStorage.setItem(STORAGE_KEY, text);
   request(text);
   updateTitle();
 }
 
 function updateAscii() {
-  if (latest && latest.text === source.value && latest.ascii !== null) {
+  if (latest && latest.text === doc() && latest.ascii !== null) {
     ascii.textContent = latest.ascii;
     views.ascii.contentChanged();
-  } else request(source.value, true);
+  } else request(doc(), true);
 }
 
 /** The current source's SVG: from the last render if it is up to date, else rendered right here. */
 function currentSvg(): string | null {
-  return latest && latest.text === source.value ? latest.svg : render(source.value).svg;
+  return latest && latest.text === doc() ? latest.svg : render(doc()).svg;
 }
 
 /** The current source's ASCII art, or null when it has errors. */
 function currentAscii(): string | null {
-  return latest && latest.text === source.value && latest.ascii !== null ? latest.ascii : renderAscii(source.value).text;
+  return latest && latest.text === doc() && latest.ascii !== null ? latest.ascii : renderAscii(doc()).text;
 }
 
 // ------------------------------------------------------------------ status bar and problems
@@ -203,12 +270,7 @@ function showDiagnostics(text: string, diagnostics: Diagnostic[]) {
       // Click a problem to jump to it.
       block.classList.add("jump");
       block.title = "Go to this line";
-      block.onclick = () => {
-        source.focus();
-        source.setSelectionRange(d.range!.start.offset, Math.max(d.range!.end.offset, d.range!.start.offset + 1));
-        source.scrollTop = Math.max(0, (d.range!.start.line - 4) * LINE_HEIGHT);
-        updateCursor();
-      };
+      block.onclick = () => selectInSource(d.range!.start.offset, Math.max(d.range!.end.offset, d.range!.start.offset + 1));
     }
     diagnosticsEl.append(block);
   }
@@ -272,7 +334,7 @@ const isColor = (value: string) => CSS.supports("color", value);
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-function highlightHtml(text: string): string {
+function tokensHtml(text: string): string {
   let html = "";
   for (const m of text.matchAll(TOKEN)) {
     const [all, colorKey, colorSep, colorValue, comment, str, op, word, colon] = m;
@@ -289,8 +351,21 @@ function highlightHtml(text: string): string {
       if (colon) html += escapeHtml(colon);
     } else html += escapeHtml(all);
   }
+  return html;
+}
+
+/** The textarea's text highlighted, folded bodies shown as a `…` chip. */
+function highlightView(): string {
+  const view = source.value;
+  let html = "";
+  let from = 0;
+  for (const f of folds) {
+    const lines = f.hidden.split("\n").length - 1;
+    html += tokensHtml(view.slice(from, f.at)) + `<span class="fold-mark" data-lines="${lines}">${MARK}</span>`;
+    from = f.at + 1;
+  }
   // A trailing newline needs a line after it, or the last line would not scroll into view.
-  return html + "\n ";
+  return html + tokensHtml(view.slice(from)) + "\n ";
 }
 
 let highlightFrame = 0;
@@ -298,7 +373,8 @@ function scheduleHighlight() {
   if (highlightFrame) return;
   highlightFrame = requestAnimationFrame(() => {
     highlightFrame = 0;
-    highlight.innerHTML = highlightHtml(source.value);
+    doc();
+    highlight.innerHTML = highlightView();
     syncScroll();
   });
 }
@@ -308,7 +384,349 @@ function syncScroll() {
   highlight.scrollLeft = source.scrollLeft;
   gutter.scrollTop = source.scrollTop;
   updateColorButton();
+  updateBraceMarks();
 }
+
+// ------------------------------------------------------------------ editor: folding
+
+/** Brace pairs and foldable blocks of the source (cached per text). */
+let blockCache: { text: string; pairs: Pair[]; blocks: Block[] } | null = null;
+function docBlocks() {
+  const text = doc();
+  if (blockCache?.text !== text) blockCache = { text, pairs: bracePairs(text), blocks: blocks(text) };
+  return blockCache;
+}
+
+/**
+ * Show `view` with `next` folds in the textarea: one editing step from the current text (so
+ * Ctrl/Cmd+Z undoes it), keeping the scroll position; then select `sel` (view offsets).
+ */
+function applyView(view: string, next: Fold[], sel?: [number, number]) {
+  const before = source.value;
+  const { scrollTop, scrollLeft } = source;
+  const focused = document.activeElement === source;
+  pendingFolds = next;
+  menuEditing = true;
+  if (view === before) {
+    // Only folded bodies changed (formatting): no editing step, but everything else updates.
+    source.dispatchEvent(new Event("input"));
+  } else {
+    const d = diff(before, view);
+    const insert = view.slice(d.start, d.endAfter);
+    source.focus({ preventScroll: true });
+    source.setSelectionRange(d.start, d.endBefore);
+    if (!document.execCommand(insert ? "insertText" : "delete", false, insert)) {
+      source.setRangeText(insert, d.start, d.endBefore, "end");
+      source.dispatchEvent(new Event("input"));
+    }
+  }
+  menuEditing = false;
+  pendingFolds = null;
+  if (sel) source.setSelectionRange(sel[0], sel[1]);
+  source.scrollTop = scrollTop;
+  source.scrollLeft = scrollLeft;
+  if (!focused && document.activeElement === source) source.blur();
+  syncScroll();
+  updateCursor();
+}
+
+/**
+ * Replace the source with `next`, as one editing step. Folds stay where the change leaves
+ * them alone; `map` says where a source offset ends up (by default: from the changed part),
+ * `keepChanged` keeps folds whose body changed (formatting), `sel` is the new selection.
+ */
+function setDoc(next: string, opts: { map?: (pos: number) => number | null; keepChanged?: boolean; sel?: [number, number] } = {}) {
+  const before = doc();
+  const ranges = remapRanges(before, next, foldedRanges(folds), opts.map, opts.keepChanged);
+  const { view, folds: nextFolds } = buildView(next, ranges);
+  applyView(view, nextFolds, opts.sel && [toView(opts.sel[0], nextFolds).pos, toView(opts.sel[1], nextFolds).pos]);
+}
+
+/** Fold exactly `ranges` of the source, keeping the selection (and unfolding where it would be hidden). */
+function setFolded(ranges: Range[]) {
+  const text = doc();
+  const a = selFrom();
+  const b = selTo();
+  const { view, folds: next } = buildView(text, ranges);
+  applyView(view, next, [toView(a, next).pos, toView(b, next).pos]);
+}
+
+const foldBlock = (b: Block) => setFolded([...foldedRanges(folds), { start: b.start, end: b.end }]);
+const unfoldAt = (...markers: number[]) => setFolded(foldedRanges(folds).filter((_, i) => !markers.includes(folds[i]!.at)));
+
+/** The block to fold for the cursor: the one opened on its line, else the innermost around it. */
+function blockAtCursor(): Block | null {
+  const pos = selFrom();
+  const text = doc();
+  const lineStart = text.lastIndexOf("\n", pos - 1) + 1;
+  let lineEnd = text.indexOf("\n", pos);
+  if (lineEnd < 0) lineEnd = text.length;
+  const folded = foldedRanges(folds);
+  const open = (b: Block) => !folded.some((r) => r.start <= b.start && b.end <= r.end);
+  const all = docBlocks().blocks.filter(open);
+  const onLine = all.find((b) => b.start === lineEnd && text.slice(lineStart, lineEnd).includes("{"));
+  if (onLine) return onLine;
+  let best: Block | null = null;
+  for (const b of all) if (b.start < pos && pos <= b.end && (!best || b.start > best.start)) best = b;
+  return best;
+}
+
+/** Fold markers on the cursor's line. */
+function markersOnCursorLine(): number[] {
+  const view = source.value;
+  const pos = source.selectionStart;
+  const lineStart = view.lastIndexOf("\n", pos - 1) + 1;
+  let lineEnd = view.indexOf("\n", pos);
+  if (lineEnd < 0) lineEnd = view.length;
+  doc();
+  return folds.filter((f) => f.at >= lineStart && f.at < lineEnd).map((f) => f.at);
+}
+
+/** Comment out / in the lines of the selection (a folded line: with its body). */
+function toggleCommentLines() {
+  const view = source.value;
+  const { selectionStart: a, selectionEnd: b } = source;
+  const lineStart = view.lastIndexOf("\n", a - 1) + 1;
+  const last = b > a && view[b - 1] === "\n" ? b - 1 : b;
+  let lineEnd = view.indexOf("\n", last);
+  if (lineEnd < 0) lineEnd = view.length;
+  const from = selFrom();
+  const to = selTo();
+  const out = toggleComment(doc(), toDoc(lineStart, folds), toDoc(lineEnd, folds));
+  setDoc(out.text, { sel: [out.map(from), out.map(to)] });
+}
+
+function runCommand(command: Command) {
+  switch (command) {
+    case "format":
+      return formatSource();
+    case "toggleComment":
+      return toggleCommentLines();
+    case "fold": {
+      const b = blockAtCursor();
+      return b ? foldBlock(b) : undefined;
+    }
+    case "unfold": {
+      const markers = markersOnCursorLine();
+      return markers.length ? unfoldAt(...markers) : undefined;
+    }
+    case "foldAll":
+      return setFolded(docBlocks().blocks.map((b) => ({ start: b.start, end: b.end })));
+    case "unfoldAll":
+      return folds.length ? setFolded([]) : undefined;
+  }
+}
+
+// Fold and unfold from the gutter.
+gutter.addEventListener("mousedown", (e) => {
+  const t = (e.target as Element).closest<HTMLElement>(".fold-toggle");
+  if (!t) return;
+  e.preventDefault();
+  if (t.dataset.unfold) return unfoldAt(Number(t.dataset.unfold));
+  const b = docBlocks().blocks.find((x) => x.start === Number(t.dataset.fold));
+  if (b) foldBlock(b);
+});
+
+// A click on a fold's `…` unfolds it.
+source.addEventListener("click", (e) => {
+  if (!folds.length || source.selectionStart !== source.selectionEnd) return;
+  const pos = source.selectionStart;
+  const r = source.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  for (const at of [pos - 1, pos]) {
+    if (!folds.some((f) => f.at === at)) continue;
+    const p = caretPoint(at);
+    if (x >= p.x - 2 && x <= p.x + charWidth() + 2 && y >= p.y && y < p.y + LINE_HEIGHT) return unfoldAt(at);
+  }
+});
+
+// Deleting a fold's `…` character by character unfolds it instead.
+source.addEventListener("beforeinput", (e) => {
+  if (!folds.length || !e.inputType.startsWith("delete") || source.selectionStart !== source.selectionEnd) return;
+  const view = source.value;
+  const pos = source.selectionStart;
+  const lineStart = view.lastIndexOf("\n", pos - 1) + 1;
+  let lineEnd = view.indexOf("\n", pos);
+  if (lineEnd < 0) lineEnd = view.length;
+  const back = e.inputType.includes("Backward");
+  const [a, b] =
+    e.inputType === "deleteContentBackward" ? [pos - 1, pos] : e.inputType === "deleteContentForward" ? [pos, pos + 1] : back ? [lineStart, pos] : [pos, lineEnd];
+  doc();
+  const hit = folds.filter((f) => f.at >= a && f.at < b).map((f) => f.at);
+  if (!hit.length) return;
+  e.preventDefault();
+  unfoldAt(...hit);
+});
+
+// Copy, cut and drag the source, not the markers.
+function selectedSource(): string | null {
+  const { selectionStart: a, selectionEnd: b } = source;
+  doc();
+  if (a === b || !folds.some((f) => f.at >= a && f.at < b)) return null;
+  return doc().slice(selFrom(), selTo());
+}
+for (const type of ["copy", "cut"] as const) {
+  source.addEventListener(type, (e) => {
+    const text = selectedSource();
+    if (text === null || !e.clipboardData) return;
+    e.preventDefault();
+    e.clipboardData.setData("text/plain", text);
+    if (type === "cut") document.execCommand("delete");
+  });
+}
+source.addEventListener("dragstart", (e) => {
+  const text = selectedSource();
+  if (text !== null) e.dataTransfer?.setData("text/plain", text);
+});
+
+// ------------------------------------------------------------------ editor: matching braces
+
+/** Width of a character of the editor's (monospace) font. */
+let charWidthCache = 0;
+function charWidth(): number {
+  if (!charWidthCache) {
+    const cs = getComputedStyle(source);
+    const g = document.createElement("canvas").getContext("2d")!;
+    g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    charWidthCache = g.measureText("0".repeat(20)).width / 20;
+  }
+  return charWidthCache;
+}
+document.fonts?.ready.then(() => (charWidthCache = 0));
+
+/** The braces of the block at the cursor, and a guide line between them. */
+const braceMarks = [0, 1, 2].map((i) => {
+  const el = document.createElement("div");
+  el.className = i < 2 ? "brace-mark" : "brace-guide";
+  el.hidden = true;
+  source.before(el);
+  return el;
+});
+
+function updateBraceMarks() {
+  const [m1, m2, guide] = braceMarks as unknown as [HTMLElement, HTMLElement, HTMLElement];
+  const hide = () => braceMarks.forEach((el) => (el.hidden = true));
+  if (source.selectionStart !== source.selectionEnd) return hide();
+  const match = braceMatch(docBlocks().pairs, selFrom());
+  if (!match) return hide();
+  const { pair, direct } = match;
+  const w = charWidth();
+  const open = viewPos(pair.open);
+  const close = viewPos(pair.close);
+  const a = caretPoint(open);
+  const b = caretPoint(close);
+  for (const [el, p] of [
+    [m1, a],
+    [m2, b],
+  ] as const) {
+    el.hidden = false;
+    el.classList.toggle("direct", direct);
+    el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+    el.style.width = `${w}px`;
+  }
+  // A guide down the indent of the opening line, when the braces are on different lines.
+  const view = source.value;
+  const lineStart = view.lastIndexOf("\n", open - 1) + 1;
+  const indent = /^[ \t]*/.exec(view.slice(lineStart))![0].length;
+  const gx = caretPoint(lineStart + indent).x;
+  guide.hidden = b.y <= a.y + LINE_HEIGHT;
+  guide.style.transform = `translate(${gx}px, ${a.y + LINE_HEIGHT}px)`;
+  guide.style.height = `${b.y - a.y - LINE_HEIGHT}px`;
+}
+source.addEventListener("focus", updateBraceMarks);
+
+// ------------------------------------------------------------------ settings: keyboard shortcuts
+
+let shortcuts = loadShortcuts();
+/** The command whose shortcut is being recorded in the settings. */
+let recording: Command | null = null;
+const settingsDialog = $("settings-dialog") as HTMLDialogElement;
+const shortcutList = $("shortcut-list");
+
+function renderShortcuts() {
+  shortcutList.innerHTML = COMMANDS.map(({ id, label }) => {
+    const s = shortcuts[id];
+    const changed = !same(s, DEFAULTS[id]);
+    return `<div class="shortcut-row">
+      <span>${escapeHtml(label)}</span>
+      <button type="button" class="shortcut-key${recording === id ? " recording" : ""}${s ? "" : " none"}" data-cmd="${id}" title="Click, then press the new keys">${
+        recording === id ? "Press keys…" : s ? escapeHtml(shortcutLabel(s)) : "None"
+      }</button>
+      <button type="button" class="icon-btn small" data-reset="${id}" ${changed ? "" : "disabled"} aria-label="Back to the default" title="Back to ${escapeHtml(shortcutLabel(DEFAULTS[id]) || "none")}"><svg class="icon"><use href="#i-undo" /></svg></button>
+    </div>`;
+  }).join("");
+}
+
+function setShortcut(id: Command, s: (typeof shortcuts)[Command]) {
+  const clash = s && COMMANDS.find((c) => c.id !== id && same(shortcuts[c.id], s));
+  if (clash) {
+    shortcuts[clash.id] = null;
+    toast(`${shortcutLabel(s)} was used for "${clash.label}": that now has none`);
+  }
+  shortcuts[id] = s;
+  saveShortcuts(shortcuts);
+  $("format-kbd").textContent = shortcutLabel(shortcuts.format);
+  gutterKey = "";
+  updateGutter();
+}
+
+shortcutList.addEventListener("click", (e) => {
+  const key = (e.target as Element).closest<HTMLElement>("[data-cmd]");
+  const reset = (e.target as Element).closest<HTMLElement>("[data-reset]");
+  if (key) {
+    recording = recording === key.dataset.cmd ? null : (key.dataset.cmd as Command);
+    renderShortcuts();
+    shortcutList.querySelector<HTMLElement>(".recording")?.focus();
+  } else if (reset) {
+    recording = null;
+    setShortcut(reset.dataset.reset as Command, DEFAULTS[reset.dataset.reset as Command]);
+    renderShortcuts();
+  }
+});
+
+// Recording: the next key with a modifier (or F1–F12); Esc cancels, Backspace removes the shortcut.
+settingsDialog.addEventListener(
+  "keydown",
+  (e) => {
+    if (!recording) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    if (e.key === "Escape") recording = null;
+    else if (plain && (e.key === "Backspace" || e.key === "Delete")) {
+      setShortcut(recording, null);
+      recording = null;
+    } else {
+      const s = fromEvent(e);
+      if (!s) return;
+      if (!s.meta && !s.ctrl && !s.alt && !/^F\d+$/.test(s.code)) return toast("Use ⌘, Ctrl or Alt (⌥) with the key, so typing is not taken", "error");
+      setShortcut(recording, s);
+      recording = null;
+    }
+    renderShortcuts();
+  },
+  true,
+);
+
+$("settings-btn").addEventListener("click", () => {
+  recording = null;
+  renderShortcuts();
+  settingsDialog.showModal();
+  void loadKeyboardLayout().then(renderShortcuts);
+});
+$("shortcuts-reset").addEventListener("click", () => {
+  recording = null;
+  shortcuts = { ...DEFAULTS };
+  saveShortcuts(shortcuts);
+  $("format-kbd").textContent = shortcutLabel(shortcuts.format);
+  gutterKey = "";
+  updateGutter();
+  renderShortcuts();
+});
+settingsDialog.addEventListener("close", () => (recording = null));
+settingsDialog.addEventListener("click", (e) => e.target === settingsDialog && settingsDialog.close());
+void loadKeyboardLayout().then(() => ($("format-kbd").textContent = shortcutLabel(shortcuts.format)));
 
 // ------------------------------------------------------------------ editor: autocompletion
 
@@ -341,8 +759,8 @@ const KIND_BADGE: Record<Completion["kind"], string> = {
  * where the next thing is clear (an operator, an id, a value).
  */
 function openCompletion(manual: boolean) {
-  const { selectionStart: a, selectionEnd: b, value } = source;
-  const result = a === b ? complete(value, a) : null;
+  const a = source.selectionStart;
+  const result = a === source.selectionEnd ? complete(doc(), selFrom()) : null;
   if (!result || (!manual && !result.query && !result.eager)) return closeCompletion();
   const keepSearch = completion ? completeSearch.value : "";
   completion = { result, shown: [], index: 0, manual: manual || (completion?.manual ?? false), navigated: false };
@@ -416,7 +834,7 @@ function renderCompletion() {
 function placeCompletion() {
   if (!completion) return;
   const rect = source.getBoundingClientRect();
-  const p = caretPoint(completion.result.from);
+  const p = caretPoint(viewPos(completion.result.from));
   const box = completeBox.getBoundingClientRect();
   let left = rect.left + p.x - 30;
   left = Math.max(8, Math.min(left, window.innerWidth - box.width - 8));
@@ -430,22 +848,24 @@ function placeCompletion() {
 function acceptCompletion(c: Completion) {
   if (!completion) return;
   const { from } = completion.result;
-  const to = source.selectionStart;
-  const lineStart = source.value.lastIndexOf("\n", from - 1) + 1;
-  const indent = /^[ \t]*/.exec(source.value.slice(lineStart))![0];
+  const to = selFrom();
+  const lineStart = doc().lastIndexOf("\n", from - 1) + 1;
+  const indent = /^[ \t]*/.exec(doc().slice(lineStart))![0];
   let text = c.insert.replace(/\n/g, `\n${indent}`);
   // No double space: the proposal ends with one and one follows already.
-  if (text.endsWith(" ") && source.value[to] === " ") text = text.slice(0, -1);
+  if (text.endsWith(" ") && doc()[to] === " ") text = text.slice(0, -1);
   const caret = text.indexOf("$0");
   text = text.replace("$0", "");
   closeCompletion();
+  const vFrom = viewPos(from);
+  const vTo = viewPos(to);
   source.focus();
-  source.setSelectionRange(from, to);
+  source.setSelectionRange(vFrom, vTo);
   if (!document.execCommand("insertText", false, text)) {
-    source.setRangeText(text, from, to, "end");
+    source.setRangeText(text, vFrom, vTo, "end");
     source.dispatchEvent(new Event("input"));
   }
-  if (caret >= 0) source.setSelectionRange(from + caret, from + caret);
+  if (caret >= 0) source.setSelectionRange(vFrom + caret, vFrom + caret);
   updateCursor();
   // Chain: after `server -> ` the targets, after `fill: ` the values, … (not more of the same word).
   openCompletion(false);
@@ -567,7 +987,7 @@ let highlighted: Element[] = [];
 
 /** The current source map, if it belongs to the text in the editor. */
 function currentMap(): SourceMap | null {
-  return latest?.map && latest.text === source.value ? latest.map : null;
+  return latest?.map && latest.text === doc() ? latest.map : null;
 }
 
 type Span = { start: number; end: number };
@@ -585,8 +1005,8 @@ function highlightAtCursor() {
   highlighted = [];
   const map = currentMap();
   if (!map || deselected) return;
-  const a = source.selectionStart;
-  const b = source.selectionEnd;
+  const a = selFrom();
+  const b = selTo();
   const touches = (r: Span) => (a === b ? r.start <= a && a <= r.end : r.start < b && r.end > a);
   const contains = (r: Span) => r.start <= a && b <= r.end;
 
@@ -661,15 +1081,7 @@ function revealInSource(target: EventTarget | null) {
     if (n) range = [n.idStart, n.idEnd];
   }
   if (!range) return;
-  source.focus({ preventScroll: true });
-  source.setSelectionRange(range[0], range[1]);
-  // Scroll the line into view (centered) if it is outside.
-  const line = source.value.slice(0, range[0]).split("\n").length - 1;
-  const top = line * LINE_HEIGHT;
-  if (top < source.scrollTop || top > source.scrollTop + source.clientHeight - 2 * LINE_HEIGHT) {
-    source.scrollTop = Math.max(0, top - source.clientHeight / 2);
-  }
-  updateCursor();
+  selectInSource(range[0], range[1]);
 }
 
 // ------------------------------------------------------------------ diagram context menu
@@ -732,11 +1144,11 @@ function refreshContext() {
   const info = ctxInfo();
   if (!info) {
     // The source changed and has not been rendered yet: keep the menu where it is.
-    if (latest?.text !== source.value) return;
+    if (latest?.text !== doc()) return;
     return closeContext();
   }
   const { node, edge, map } = info;
-  const template = node && source.value.slice(node.idStart, node.idEnd) !== node.id;
+  const template = node && doc().slice(node.idStart, node.idEnd) !== node.id;
   ctxId.textContent = node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
   ctxId.title = template ? "Declared in a template: edits change every instance" : "";
   const where = node ? layoutOf(map, node) : null;
@@ -786,7 +1198,7 @@ function placeContext() {
 
 /** Replace the source with the edits applied, as one undo step, keeping the scroll position. */
 function applySourceEdits(edits: Edit[]): boolean {
-  const before = source.value;
+  const before = doc();
   let after: string;
   try {
     after = applyEdits(before, edits);
@@ -795,29 +1207,19 @@ function applySourceEdits(edits: Edit[]): boolean {
     return false;
   }
   if (after === before) return false;
-  let p = 0;
-  while (p < before.length && p < after.length && before[p] === after[p]) p++;
-  let s = 0;
-  while (s < before.length - p && s < after.length - p && before[before.length - 1 - s] === after[after.length - 1 - s]) s++;
-  const insert = after.slice(p, after.length - s);
-  const scroll = source.scrollTop;
-  menuEditing = true;
-  source.focus({ preventScroll: true });
-  source.setSelectionRange(p, before.length - s);
-  if (!document.execCommand(insert ? "insertText" : "delete", false, insert)) {
-    source.setRangeText(insert, p, before.length - s, "end");
-    source.dispatchEvent(new Event("input"));
-  }
-  menuEditing = false;
-  source.scrollTop = scroll;
+  setDoc(after);
   return true;
 }
 
-/** Select [start, end) in the editor and scroll it into view. */
+/** Select [start, end) of the source in the editor (unfolding what hides it) and scroll it into view. */
 function selectInSource(start: number, end: number) {
+  const ranges = foldedRanges(folds);
+  const inside = (r: Range, p: number) => r.start < p && p < r.end;
+  const shown = ranges.filter((r) => !inside(r, start) && !inside(r, end));
+  if (shown.length !== ranges.length) setFolded(shown);
   source.focus({ preventScroll: true });
-  source.setSelectionRange(start, end);
-  const line = source.value.slice(0, start).split("\n").length - 1;
+  source.setSelectionRange(viewPos(start), viewPos(end));
+  const line = source.value.slice(0, viewPos(start)).split("\n").length - 1;
   const top = line * LINE_HEIGHT;
   if (top < source.scrollTop || top > source.scrollTop + source.clientHeight - 2 * LINE_HEIGHT) {
     source.scrollTop = Math.max(0, top - source.clientHeight / 2);
@@ -829,7 +1231,7 @@ function runAction(act: string) {
   const info = ctxInfo();
   if (!info || !ctx) return;
   const { map, node, edge } = info;
-  const text = source.value;
+  const text = doc();
   switch (act) {
     case "label":
     case "move":
@@ -925,7 +1327,7 @@ function mediaRows(value: (key: string) => string): string {
 function setNodeAttr(id: string, key: string, value: string | null): boolean {
   const n = currentMap()?.nodes.find((x) => x.id === id);
   if (!n) return false;
-  return applySourceEdits(setAttr(source.value, { from: n.idEnd, end: n.end, attrs: n.attrs }, key, value));
+  return applySourceEdits(setAttr(doc(), { from: n.idEnd, end: n.end, attrs: n.attrs }, key, value));
 }
 
 function wireMediaRows(id: string) {
@@ -1061,7 +1463,7 @@ source.addEventListener("drop", (e) => {
   e.preventDefault();
   if (!file) return toast("Only picture files can be dropped here", "error");
   if (!currentMap()) return toast("Wait for the diagram to update, then drop again", "error");
-  const n = nodeAtOffset(offsetAtPoint(e.clientX, e.clientY));
+  const n = nodeAtOffset(toDoc(offsetAtPoint(e.clientX, e.clientY), folds));
   if (!n) return toast("Drop the picture on a node's declaration", "error");
   void setNodePicture(n.id, file);
 });
@@ -1070,7 +1472,7 @@ source.addEventListener("paste", (e) => {
   if (!file) return;
   e.preventDefault();
   if (!currentMap()) return toast("Wait for the diagram to update, then paste again", "error");
-  const n = nodeAtOffset(source.selectionStart);
+  const n = nodeAtOffset(selFrom());
   if (!n) return toast("Put the cursor in a node's declaration to paste a picture into it", "error");
   void setNodePicture(n.id, file);
 });
@@ -1086,14 +1488,14 @@ function renderPanel() {
   ctxPop.hidden = false;
   ctxPop.dataset.panel = ctxPanel;
   const { map, node, edge } = info;
-  const text = source.value;
+  const text = doc();
   const name = node ? node.id : "edge";
   if (ctxPanel === "label") {
     const after = node ? node.idEnd : edge!.after;
     const cur = labelAt(text, after);
     // A node without a label string shows its id: start from that. Empty writes `""` (no text);
     // "Use id" removes the string again. Edges have no fallback: empty removes the label.
-    const initial = cur ? cur.raw : node ? source.value.slice(node.idStart, node.idEnd) : "";
+    const initial = cur ? cur.raw : node ? doc().slice(node.idStart, node.idEnd) : "";
     ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>${
       node ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
     }</div>
@@ -1102,7 +1504,7 @@ function renderPanel() {
     const input = ctxPop.querySelector<HTMLInputElement>("input")!;
     input.value = initial;
     const commit = (value: string | null) => {
-      applySourceEdits(setLabel(source.value, after, value));
+      applySourceEdits(setLabel(doc(), after, value));
       ctxPanel = null;
       refreshContext();
     };
@@ -1171,7 +1573,7 @@ function renderPanel() {
               end: info.edge!.end,
               attrs: info.edge!.attrs,
             };
-        applySourceEdits(setAttr(source.value, d, key, v));
+        applySourceEdits(setAttr(doc(), d, key, v));
       };
       row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
       row.querySelector<HTMLInputElement>('input[type="color"]')!.addEventListener("input", (e) => {
@@ -1252,10 +1654,10 @@ function renderPanel() {
     const info = ctxInfo();
     if (!info?.node) return;
     const w = layoutOf(info.map, info.node)!;
-    const g = readGrid(source.value, w.layout);
-    const out = op(g, cellsOf(w.layout, info.node.id), source.value.slice(info.node.idStart, info.node.idEnd));
+    const g = readGrid(doc(), w.layout);
+    const out = op(g, cellsOf(w.layout, info.node.id), doc().slice(info.node.idStart, info.node.idEnd));
     if (typeof out === "string") return fail(out);
-    applySourceEdits(writeGrid(source.value, w.layout, trimGrid(out, g.length, g[0]!.length)));
+    applySourceEdits(writeGrid(doc(), w.layout, trimGrid(out, g.length, g[0]!.length)));
   };
   if (resizeCorner) preview_(resizeCorner, resizeCorner);
   let drag: { from: [number, number]; to: [number, number] } | null = null;
@@ -1456,31 +1858,61 @@ source.addEventListener("blur", () => setTimeout(() => !picking && (colorBtn.hid
 let cursorLine = 1;
 let gutterKey = "";
 function updateGutter() {
-  const lines = source.value.split("\n").length;
-  const key = `${lines}|${cursorLine}|${[...problemLines].join(",")}`;
+  const view = source.value;
+  const text = doc();
+  const { blocks: found } = docBlocks();
+  const key = `${text.length}|${view.length}|${folds.map((f) => f.at)}|${found.map((b) => b.line)}|${cursorLine}|${[...problemLines].join(",")}`;
   if (key === gutterKey) return;
   gutterKey = key;
+  const byLine = new Map<number, Block>();
+  for (const b of found) if (!byLine.has(b.line)) byLine.set(b.line, b);
+  const worst = (a: string | undefined, b: string | undefined) => (a === "error" || b === "error" ? "error" : (a ?? b));
   let html = "";
-  for (let i = 1; i <= lines; i++) {
-    const cls = [i === cursorLine ? "current" : "", problemLines.get(i) ?? ""].filter(Boolean).join(" ");
-    html += cls ? `<div class="${cls}">${i}</div>` : `<div>${i}</div>`;
+  let docLine = 0; // 0-based
+  let at = 0; // view offset of the line
+  let next = 0; // next fold
+  for (const line of view.split("\n")) {
+    const end = at + line.length;
+    let hidden = 0;
+    let fold = -1;
+    for (; next < folds.length && folds[next]!.at <= end; next++) {
+      if (fold < 0) fold = next;
+      hidden += folds[next]!.hidden.split("\n").length - 1;
+    }
+    let problem: string | undefined;
+    for (let l = docLine; l <= docLine + hidden; l++) problem = worst(problem, problemLines.get(l + 1));
+    const cls = [docLine + 1 === cursorLine ? "current" : "", problem ?? "", fold >= 0 ? "folded" : ""].filter(Boolean).join(" ");
+    const block = byLine.get(docLine);
+    const toggle =
+      fold >= 0
+        ? `<span class="fold-toggle closed" data-unfold="${folds[fold]!.at}" title="Unfold (${shortcutLabel(shortcuts.unfold)})"></span>`
+        : block
+          ? `<span class="fold-toggle" data-fold="${block.start}" title="Fold (${shortcutLabel(shortcuts.fold)})"></span>`
+          : "";
+    html += `<div${cls ? ` class="${cls}"` : ""}>${docLine + 1}${toggle}</div>`;
+    docLine += 1 + hidden;
+    at = end + 1;
   }
   // Room for the textarea's horizontal scrollbar, so the last numbers stay aligned.
   gutter.innerHTML = html + "<div>&nbsp;</div>";
   gutter.scrollTop = source.scrollTop;
-  $("editor-lines").textContent = `· ${plural(lines, "line")}`;
+  $("editor-lines").textContent = `· ${plural(text.split("\n").length, "line")}`;
 }
 
 function updateCursor() {
-  const before = source.value.slice(0, source.selectionStart);
+  const pos = selFrom();
+  const before = doc().slice(0, pos);
   const line = before.split("\n").length;
-  const col = source.selectionStart - before.lastIndexOf("\n");
+  const col = pos - before.lastIndexOf("\n");
+  updateBraceMarks();
   $("cursor-pos").textContent = `Ln ${line}, Col ${col}`;
   updateColorButton();
   highlightAtCursor();
   if (line !== cursorLine) {
     cursorLine = line;
     updateGutter();
+    // Whitespace left at the end of the line just left goes with the next auto-format.
+    if (document.activeElement === source) scheduleAutoFormat();
   }
 }
 
@@ -1515,10 +1947,12 @@ source.addEventListener("keydown", (e) => {
   }
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key.toLowerCase() === "f" && e.shiftKey && (e.ctrlKey || e.metaKey)) {
-    e.preventDefault();
-    formatSource();
-  }
+  if (recording || e.defaultPrevented) return;
+  const command = commandFor(e, shortcuts);
+  if (!command || (command !== "format" && document.activeElement !== source)) return;
+  e.preventDefault();
+  closeCompletion();
+  runCommand(command);
 });
 
 /** Load `text` into the editor; with `undoable`, Ctrl/Cmd+Z brings the previous text back. */
@@ -1527,8 +1961,11 @@ function setSource(text: string, undoable = false, exampleName: string | null = 
   if (undoable && source.value) {
     source.focus();
     source.select();
+    pendingFolds = [];
     if (!document.execCommand("insertText", false, text)) source.value = text;
   } else source.value = text;
+  pendingFolds = [];
+  syncFolds();
   clearTimeout(timer);
   source.scrollTop = 0;
   source.setSelectionRange(0, 0);
@@ -1542,13 +1979,17 @@ function setSource(text: string, undoable = false, exampleName: string | null = 
 }
 
 function formatSource() {
-  const { text, diagnostics } = format(source.value);
+  const { text, diagnostics } = format(doc());
   if (text === null) {
-    showDiagnostics(source.value, diagnostics);
-    toast("Cannot format: the source has syntax errors.", "error");
+    showDiagnostics(doc(), diagnostics);
+    // Trailing whitespace goes anyway.
+    const stripped = stripTrailing(doc());
+    const removed = stripped.text !== doc();
+    if (removed) setDoc(stripped.text, { sel: [stripped.map(selFrom()), stripped.map(selTo())] });
+    toast(`Cannot format: the source has syntax errors.${removed ? " Removed trailing spaces only." : ""}`, "error");
     return;
   }
-  if (text !== source.value) replaceFormatted(text);
+  if (text !== doc()) replaceFormatted(text);
   toast("Formatted the source");
 }
 $("format").addEventListener("click", formatSource);
@@ -1572,22 +2013,12 @@ function mapPosition(before: string, after: string, pos: number): number {
   return after.length;
 }
 
-/** Replace the source with its formatted version, keeping undo history, cursor and scroll. */
-function replaceFormatted(text: string) {
-  const before = source.value;
-  const start = mapPosition(before, text, source.selectionStart);
-  const end = mapPosition(before, text, source.selectionEnd);
-  const scroll = source.scrollTop;
-  source.focus();
-  source.select();
-  // Through the editing API, so Ctrl/Cmd+Z undoes the formatting.
-  if (!document.execCommand("insertText", false, text)) {
-    source.value = text;
-    source.dispatchEvent(new Event("input"));
-  }
-  source.setSelectionRange(start, end);
-  source.scrollTop = scroll;
-  syncScroll();
+/** Replace the source with its formatted version, keeping undo history, cursor, scroll and folds. */
+function replaceFormatted(text: string, sel?: [number, number]) {
+  const before = doc();
+  const map = (pos: number) => mapPosition(before, text, pos);
+  source.focus({ preventScroll: true });
+  setDoc(text, { map, keepChanged: true, sel: sel ?? [map(selFrom()), map(selTo())] });
 }
 
 // Auto-format: after a pause in typing, while the source is valid.
@@ -1621,20 +2052,36 @@ function scheduleAutoFormat() {
 function autoFormatNow() {
   // Only while the user is in the editor, not mid-composition or with a selection.
   if (!autoFormat || composing || document.activeElement !== source || completion) return;
-  const { selectionStart: a, selectionEnd: b, value } = source;
-  if (a !== b) return;
-  // Whitespace just typed at the end of a line is probably followed by more: leave it.
-  const lineEnd = value.indexOf("\n", a);
-  if (a > 0 && /[ \t]/.test(value[a - 1]!) && !value.slice(a, lineEnd < 0 ? undefined : lineEnd).trim()) return;
-  const { text } = format(value);
-  if (text !== null && text !== value) replaceFormatted(text);
+  if (source.selectionStart !== source.selectionEnd) return;
+  const current = doc();
+  const caret = selFrom();
+  // Whitespace just typed at the end of a line is probably followed by more: it stays (it goes
+  // once the cursor leaves the line). All other trailing whitespace goes.
+  let lineEnd = current.indexOf("\n", caret);
+  if (lineEnd < 0) lineEnd = current.length;
+  const typed = current.slice(caret, lineEnd).trim() ? "" : /[ \t]*$/.exec(current.slice(0, caret))![0];
+  // A blank line the cursor is on (just added, maybe indented): wait for its first word, or
+  // for the cursor to leave it, so the formatter does not take it away again. (The empty
+  // line after the last newline stays anyway.)
+  if (lineEnd < current.length && !current.slice(current.lastIndexOf("\n", caret - 1) + 1, lineEnd).trim()) return;
+  const { text } = format(current);
+  if (text === null) {
+    // Not valid (yet): only the trailing whitespace.
+    const stripped = stripTrailing(current, caret);
+    if (stripped.text !== current) setDoc(stripped.text, { sel: [stripped.map(caret), stripped.map(caret)] });
+    return;
+  }
+  // Put the typed whitespace back after the token before it.
+  const at = mapPosition(current, text, caret - typed.length);
+  const next = text.slice(0, at) + typed + text.slice(at);
+  if (next !== current) replaceFormatted(next, [at + typed.length, at + typed.length]);
 }
 source.addEventListener("compositionstart", () => (composing = true));
 source.addEventListener("compositionend", () => {
   composing = false;
   scheduleAutoFormat();
 });
-if (!/Mac|iPhone|iPad/.test(navigator.userAgent)) $("format-kbd").textContent = "Ctrl⇧F";
+$("format-kbd").textContent = shortcutLabel(shortcuts.format);
 
 /** The diagram's title (`diagram <type> "Title"`), if any. */
 function diagramTitle(text: string): string | null {
@@ -1645,7 +2092,7 @@ const diagramType = (text: string) => /^\s*diagram\s+(\S+)/m.exec(text)?.[1] ?? 
 
 function updateTitle() {
   $("editor-filename").textContent = fileName("am");
-  $("active-example-label").textContent = diagramTitle(source.value) ?? "Examples";
+  $("active-example-label").textContent = diagramTitle(doc()) ?? "Examples";
 }
 
 // ------------------------------------------------------------------ canvas: pan and zoom
@@ -1925,7 +2372,7 @@ for (const [btn, menu] of menus) {
 }
 document.addEventListener("click", closeMenus);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || confirmDialog.open || completion) return; // the dialog and the suggestions handle their own Esc
+  if (e.key !== "Escape" || confirmDialog.open || settingsDialog.open || completion) return; // the dialog and the suggestions handle their own Esc
   if (menus.some(([, m]) => !m.hidden)) return closeMenus();
   if (!specDrawer.hidden) return setDrawer(false);
   if (borderless) setBorderless(false);
@@ -1943,7 +2390,7 @@ for (const b of scaleButtons) {
 // ------------------------------------------------------------------ downloads
 
 function fileName(ext: string) {
-  const title = diagramTitle(source.value);
+  const title = diagramTitle(doc());
   const base = (title || "diagram").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "diagram";
   return `${base}.${ext}`;
 }
@@ -1982,7 +2429,7 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-download]"
     closeMenus();
     try {
       const name = kind === "png" && pngScale !== 1 ? fileName("png").replace(/\.png$/, `@${pngScale}x.png`) : fileName(kind);
-      if (kind === "am") download(new Blob([source.value], { type: "text/plain" }), name);
+      if (kind === "am") download(new Blob([doc()], { type: "text/plain" }), name);
       else if (kind === "txt") {
         const text = currentAscii();
         if (text === null) return toast(HAS_ERRORS, "error");
@@ -2010,7 +2457,7 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
     if (!navigator.clipboard) return toast("Copying needs a secure page (https or localhost); use Download instead.", "error");
     try {
       if (kind === "am") {
-        await navigator.clipboard.writeText(source.value);
+        await navigator.clipboard.writeText(doc());
       } else if (kind === "txt") {
         const text = currentAscii();
         if (text === null) return toast(HAS_ERRORS, "error");
@@ -2067,7 +2514,7 @@ confirmDialog.addEventListener("click", (e) => {
 
 /** Confirm replacing the editor content (no question when it is empty). */
 async function confirmReplace(what: string): Promise<boolean> {
-  if (!source.value.trim()) return true;
+  if (!doc().trim()) return true;
   return ask(`Open ${what}?`, "This replaces the diagram in the editor. You can get your current text back with Undo (Ctrl/Cmd+Z) afterwards.", "Replace");
 }
 
@@ -2086,7 +2533,7 @@ async function loadExamples() {
     );
     item.addEventListener("click", async () => {
       closeMenus();
-      if (source.value === ex.source || !(await confirmReplace(`"${title}"`))) return;
+      if (doc() === ex.source || !(await confirmReplace(`"${title}"`))) return;
       setSource(ex.source, true, ex.name);
       showTab("preview");
     });
@@ -2097,7 +2544,7 @@ async function loadExamples() {
   // On opening, mark the example that is in the editor unchanged.
   $("example-menu-btn").addEventListener("click", () => {
     items.forEach((item, i) => {
-      const current = list[i].source === source.value;
+      const current = list[i].source === doc();
       item.classList.toggle("current", current);
       item.querySelector(".meta")!.textContent = current ? "Active" : diagramType(list[i].source);
     });

@@ -453,3 +453,25 @@ function renameIds(code: string, names: Map<string, string>): string {
   }
   return out;
 }
+
+/**
+ * `text` without whitespace at the ends of its lines; `keep` (an offset) keeps the whitespace
+ * before it on its line (just typed: more probably follows). `map` gives where an offset ends up.
+ */
+export function stripTrailing(text: string, keep = -1): { text: string; map: (pos: number) => number } {
+  const cuts: [number, number][] = []; // [offset, length] removed
+  const out = text.replace(/[ \t]+$/gm, (ws: string, at: number) => {
+    const kept = keep >= at && keep <= at + ws.length ? keep - at : 0;
+    if (kept < ws.length) cuts.push([at + kept, ws.length - kept]);
+    return ws.slice(0, kept);
+  });
+  const map = (pos: number) => {
+    let shift = 0;
+    for (const [at, len] of cuts) {
+      if (pos >= at + len) shift += len;
+      else if (pos > at) shift += pos - at;
+    }
+    return pos - shift;
+  };
+  return { text: out, map };
+}
