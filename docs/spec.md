@@ -512,7 +512,7 @@ render -> ready
 | `transition t "Label"` | rectangle as wide as its text, centered in its cell; as high as the rows it spans are sized (`cell`, `rows`), not stretched with them when a longer lane makes them taller; spanning several columns makes it a bar (fork/join) |
 | `transition t "T1" "T2" "Tn"` | compact sequence: the transitions directly on top of each other, no places between (`"..."` = a ⋮ row). Arcs come in at the top and leave at the bottom (ports pick other sides). A `{ … }` right after a label gives that transition its own icon or picture (`"Download" { icon: cloud-download } "Store" { icon: cloud-upload }`; only `icon`, `image`, `icon-position`, `icon-size`, `icon-color`). A block after the last label is the transition's own block, so its icon goes with the last label |
 | `transition t "T1" () "T2" (marked) "T3"` | compact sequence with places between some of its transitions: `()` a place, `(marked)` one with a token, each with arcs to the transitions above and below. They have no id (arcs from elsewhere can't reach them) and no layout cell |
-| `nop n` | NOP: a small empty bar |
+| `nop n` | NOP: a small empty bar, lying across the flow: upright when more of its arcs name a left / right side (`n.left`, `n.right`) than a top / bottom one; `shape: vertical\|horizontal` sets it |
 | `place p` | place (capacity 1): small circle; `marked` adds a token; a label is an annotation beside it (right; `label:` moves it) |
 | `place p { capacity: 5 }` / `{ capacity: inf }` | multi-token place: larger circle with `cap. 5` below / double circle |
 | `place p stack` / `place p return` | stack place (S) / return place (R) |
@@ -559,7 +559,8 @@ lane child "Child Server" {      // columns 3–4, rows 5–7
 }
 ```
 
-- The title sits at the top left of the area; the gap above the lane's first row grows to fit it.
+- `align-top: <lane>` (also `align-bottom`, `align-left`, `align-right`, or `align: <lane> top …`) extends the lane's area on that side to the other lane's area, so lanes side by side start (and their titles sit) in the same row: `lane be "Backend" { align-top: user }`. A node instead of a lane extends it to that node's cells. The area only grows; a node of another lane inside it is still an error.
+- The title sits at the top left of the area; the gap above the lane's first row grows to fit it. It is bold italic; `font-style: normal` and `font-weight: normal` make it upright / regular (also for all lanes: `style lane { font-style: normal }`).
 - A dashed divider runs in the middle of the gap toward the lanes on the right and below. `border: right bottom` (any of `top right bottom left`, or `all`, `none`) picks the sides instead; on a side without a neighbouring lane the line runs along the area's edge. `stroke`, `stroke-width` and `stroke-dasharray` (`8 5` by default, `none` = solid) style it.
 - Lane areas may not overlap, and a node of the scope may not sit in a lane's area without being declared in that lane (errors).
 - A lane inside such a lane is an error. Subnets inside a lane are cells of the layout as usual, with their own inner layout.

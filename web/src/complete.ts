@@ -230,6 +230,10 @@ const ATTRS: Record<string, AttrInfo> = {
   "icon-color": { detail: "icon line color (default: the node's stroke)", on: ICON_NODES, example: "icon-color: #0969da", values: colorValues() },
   responder: { detail: "request/response channel toward this agent", on: ["channel"], ids: "agent", example: "responder: server" },
   "r-marker": { detail: "side of the R▶ marker", on: ["edge", "channel"], example: "r-marker: top", values: SIDES.map((s) => [s, ""]) },
+  "font-style": { detail: "lane title: normal or italic (default)", on: ["lane"], example: "font-style: normal", values: [["italic", "slanted (default)"], ["normal", "upright"]] },
+  "font-weight": { detail: "lane title: normal or bold (default)", on: ["lane"], example: "font-weight: normal", values: [["bold", "bold (default)"], ["normal", "regular"]] },
+  border: { detail: "lane: sides with a divider line", on: ["lane"], example: "border: right bottom", values: [["all", "every side"], ["none", "no divider"], ["top", ""], ["right", ""], ["bottom", ""], ["left", ""]] },
+  "stroke-dasharray": { detail: "dash pattern of the lane dividers (none: solid)", on: ["lane"], example: "stroke-dasharray: 8 5", values: [["8 5", "default dashes"], ["none", "solid line"]] },
   "route-y": { detail: "where the horizontal part runs: <node> <node> (gap), <node> top|bottom|middle, or an edge", on: ["edge"], ids: "ref", example: "route-y: a b" },
   "route-x": { detail: "where the vertical part runs: <node> <node> (gap), <node> left|right|center, or an edge", on: ["edge"], ids: "ref", example: "route-x: a b" },
   "channel-at": {

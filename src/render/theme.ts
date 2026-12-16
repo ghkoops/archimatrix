@@ -55,6 +55,8 @@ export interface Style {
   alignNoSides: boolean;
   /** State diagram states: rounded box (default) or circle. */
   shape: "rounded" | "circle";
+  /** Petri net NOPs: bar orientation (`shape: vertical|horizontal`); null = from the arcs' sides. */
+  nopShape: "vertical" | "horizontal" | null;
   /** State diagram states: start state (drawn with a second, thinner outline inside). */
   start: boolean;
   /** Petri net places: capacity (`capacity: 5`, `capacity: inf`); null = 1. */
@@ -87,6 +89,9 @@ export interface Style {
   border: ("top" | "right" | "bottom" | "left")[] | null;
   /** Dash pattern of lines (`stroke-dasharray: 8 5`, `none` = solid); null = default for the kind. */
   strokeDasharray: string | null;
+  /** Petri net lanes: title slant and weight; null = the default (bold italic). */
+  fontStyle: "normal" | "italic" | null;
+  fontWeight: "normal" | "bold" | null;
 }
 
 export type IconPosition =
@@ -138,6 +143,7 @@ const base: Style = {
   tableX: null,
   tableY: null,
   shape: "rounded",
+  nopShape: null,
   start: false,
   display: "block",
   arrow: null,
@@ -154,6 +160,8 @@ const base: Style = {
   iconColor: null,
   border: null,
   strokeDasharray: null,
+  fontStyle: null,
+  fontWeight: null,
 };
 
 export const defaultTheme: Theme = {
@@ -180,7 +188,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y", "font-style", "font-weight"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -318,8 +326,13 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
       }
       case "shape": {
         const v = String(first);
+        // NOPs: the bar's orientation (only NOPs take these; checked in the model).
+        if ((v === "vertical" || v === "horizontal") && a.values.length === 1) {
+          s.nopShape = v;
+          break;
+        }
         if ((v !== "rounded" && v !== "circle") || a.values.length > 1) {
-          diagnostics?.push(warning(`Invalid shape "${a.values.join(" ")}" (expected: rounded|circle)`, a.loc));
+          diagnostics?.push(warning(`Invalid shape "${a.values.join(" ")}" (expected: rounded|circle; NOPs: vertical|horizontal)`, a.loc));
           break;
         }
         s.shape = v;
@@ -334,6 +347,14 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
         else diagnostics?.push(warning(`Invalid border "${words.join(" ")}" (expected: sides top right bottom left, all or none)`, a.loc));
         break;
       }
+      case "font-style":
+        if (first === "normal" || first === "italic") s.fontStyle = first;
+        else diagnostics?.push(warning(`Invalid font-style "${String(first)}" (expected: normal or italic)`, a.loc));
+        break;
+      case "font-weight":
+        if (first === "normal" || first === "bold") s.fontWeight = first;
+        else diagnostics?.push(warning(`Invalid font-weight "${String(first)}" (expected: normal or bold)`, a.loc));
+        break;
       case "stroke-dasharray": {
         const words = a.values.map(String);
         if (words.length === 1 && words[0] === "none") s.strokeDasharray = "none";

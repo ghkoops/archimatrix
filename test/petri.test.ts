@@ -77,3 +77,17 @@ describe("fmc-petri", () => {
     expect(format(pn(`place p marked\ntransition t "a" "b"\np->t\n`)).text).toContain("p -> t");
   });
 });
+
+describe("NOP orientation", () => {
+  const box = (src: string) => /<g data-id="n"[^>]*><rect x="[\d.]+" y="[\d.]+" width="([\d.]+)" height="([\d.]+)"/.exec(render(src).svg!)!.slice(1).map(Number);
+  const net = (arcs: string, attrs = "") => `diagram fmc-petri "N"\nplace a\nplace b\nnop n${attrs}\n${arcs}\n`;
+  it("lies flat by default, stands up when its arcs attach left / right", () => {
+    expect(box(net("a -> n\nn -> b"))).toEqual([28, 8]);
+    expect(box(net("a -> n.left\nn.right -> b"))).toEqual([8, 28]);
+  });
+  it("shape: vertical | horizontal overrides it", () => {
+    expect(box(net("a -> n\nn -> b", " { shape: vertical }"))).toEqual([8, 28]);
+    expect(box(net("a -> n.left\nn.right -> b", " { shape: horizontal }"))).toEqual([28, 8]);
+    expect(render(`diagram fmc-petri "N"\nplace a { shape: vertical }\n`).diagnostics.map((d) => d.message)).toContain(`"shape: vertical" only applies to NOPs`);
+  });
+});

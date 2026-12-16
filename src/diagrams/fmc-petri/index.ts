@@ -292,12 +292,15 @@ function besideLabel(ctx: RenderContext, node: ModelNode, box: Box, lines: RichL
 }
 
 /**
- * Swimlane: no box, the responsible agent's name (bold italic) top left, and a dashed divider
+ * Swimlane: no box, the responsible agent's name (bold italic; `font-style`, `font-weight`) top left, and a dashed divider
  * to the next lane on the right and below (in the middle of the gap).
  */
 function laneParts(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLine[], s: Style): string[] {
   const out: string[] = [];
-  const styled = lines.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, bold: true, italic: true })) }));
+  // Bold italic, unless `font-weight` / `font-style` say otherwise (markup in the title still applies).
+  const bold = s.fontWeight !== "normal";
+  const italic = s.fontStyle !== "normal";
+  const styled = lines.map((l) => ({ ...l, runs: l.runs.map((r) => ({ ...r, bold: r.bold || bold, italic: r.italic || italic })) }));
   const pl = labelPlacement(node, s);
   const { bw, bh } = labelBlock(node, lines, s, ctx.measure);
   const a = labelTextArea(node, lines, s, placeLabel(box, pl, bw, bh), bw, bh);

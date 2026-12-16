@@ -2,6 +2,8 @@ import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
 import { complete, filter, iconItems, matchedKeyword, type Completion, type CompletionResult } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
+import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
+import type { Run } from "../../src/render/rich.js";
 import {
   applyEdits,
   attrValue,
@@ -1813,6 +1815,81 @@ source.addEventListener("paste", (e) => {
   void setNodePicture(n.id, file);
 });
 
+// ------------------------------------------------------------------ label editor (Text / Source)
+
+type LabelMode = "text" | "source";
+const LABEL_MODE_KEY = "archimatrix.labelMode";
+/** The label panel's view: the text as drawn (bold, italic, code, line breaks), or the source string. */
+let labelMode: LabelMode = localStorage.getItem(LABEL_MODE_KEY) === "source" ? "source" : "text";
+const isMacPlatform = /Mac|iPhone|iPad/.test(navigator.platform);
+
+/** Styled runs per line as HTML for the contenteditable. */
+function linesToHtml(lines: Run[][]): string {
+  const run = (r: Run) => {
+    let h = escapeHtml(r.text);
+    if (r.code) h = `<code>${h}</code>`;
+    if (r.italic) h = `<i>${h}</i>`;
+    if (r.bold) h = `<b>${h}</b>`;
+    return h;
+  };
+  const html = lines.map((l) => l.map(run).join("")).join("<br>");
+  // A last empty line needs a second <br> to show (and hold the cursor).
+  return lines.length > 1 && !lines[lines.length - 1]!.length ? `${html}<br>` : html;
+}
+
+/** Styled runs per line of the contenteditable (b/strong, i/em, code; br and blocks break lines). */
+function richLines(root: HTMLElement): Run[][] {
+  const lines: Run[][] = [[]];
+  const last = () => lines[lines.length - 1]!;
+  const walk = (n: Node, st: { bold: boolean; italic: boolean; code: boolean }) => {
+    if (n.nodeType === Node.TEXT_NODE) {
+      // With white-space: pre-wrap, a line break may come in as "\n" in the text.
+      (n.textContent ?? "")
+        .replace(/\u00a0/g, " ")
+        .split("\n")
+        .forEach((text, i) => {
+          if (i) lines.push([]);
+          if (text) last().push({ text, ...(st.bold && { bold: true }), ...(st.italic && { italic: true }), ...(st.code && { code: true }) });
+        });
+      return;
+    }
+    if (!(n instanceof HTMLElement)) return;
+    if (n.tagName === "BR") {
+      lines.push([]);
+      return;
+    }
+    const block = n.tagName === "DIV" || n.tagName === "P";
+    if (block && last().length) lines.push([]);
+    const fw = n.style.fontWeight;
+    const next = {
+      bold: st.bold || n.tagName === "B" || n.tagName === "STRONG" || fw === "bold" || Number(fw) >= 600,
+      italic: st.italic || n.tagName === "I" || n.tagName === "EM" || n.style.fontStyle === "italic",
+      code: st.code || n.tagName === "CODE",
+    };
+    n.childNodes.forEach((c) => walk(c, next));
+    if (block && last().length) lines.push([]);
+  };
+  root.childNodes.forEach((c) => walk(c, { bold: false, italic: false, code: false }));
+  // The browser's trailing <br> / "\n" (it keeps an empty last line visible) is not a line of its own.
+  if (lines.length > 1 && !last().length) lines.pop();
+  return lines;
+}
+
+/** Code style on the selection: removed inside code, else the selected text becomes code. */
+function toggleCode(root: HTMLElement) {
+  const sel = window.getSelection();
+  if (!sel?.rangeCount) return;
+  const at = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+  const code = at?.closest("code");
+  if (code && root.contains(code)) {
+    code.replaceWith(...code.childNodes);
+    return;
+  }
+  const text = sel.toString();
+  if (!text) return;
+  document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>`);
+}
+
 /** The open panel (label, move or style) for the current target. */
 function renderPanel() {
   const info = ctxInfo();
@@ -1833,33 +1910,118 @@ function renderPanel() {
     // A node without a label string shows its id: start from that. Empty writes `""` (no text);
     // "Use id" removes the string again. Edges have no fallback: empty removes the label.
     const initial = cur ? cur.raw : node ? doc().slice(node.idStart, node.idEnd) : "";
-    ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>${
-      node && !part ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
-    }</div>
-      <input class="ctx-input" data-key="label" type="text" spellcheck="false" autocomplete="off" placeholder="${node ? "(empty: no text)" : "(no label)"}" />
-      <div class="ctx-foot">Markdown and <code>\\n</code> work · <kbd>Enter</kbd> apply · empty: ${node ? "no text" : "no label"}</div>`;
-    const input = ctxPop.querySelector<HTMLInputElement>("input")!;
-    input.value = initial;
+    const placeholder = node ? "(empty: no text)" : "(no label)";
+    ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>
+      <span class="ctx-modes" role="radiogroup" aria-label="Editor">
+        <button type="button" role="radio" data-label-mode="text" title="Edit the text as it is drawn">Text</button>
+        <button type="button" role="radio" data-label-mode="source" title="Edit the string as written: Markdown and \\n">Source</button>
+      </span>${
+        node && !part ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
+      }</div>
+      <div class="ctx-label-body"></div>
+      <div class="ctx-foot"></div>`;
+    const body = ctxPop.querySelector<HTMLElement>(".ctx-label-body")!;
+    const foot = ctxPop.querySelector<HTMLElement>(".ctx-foot")!;
     const commit = (value: string | null) => {
       applySourceEdits(setLabel(doc(), after, value));
       ctxPanel = null;
       refreshContext();
     };
-    input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      const v = input.value.trim();
+    /** Apply the edited string (as written in the source); unchanged: just close. */
+    const apply = (raw: string) => {
+      const v = raw.trim();
       if (v === initial) {
         ctxPanel = null;
         return refreshContext();
       }
       commit(node || v ? v : null);
-    });
+    };
+    // The string being edited, kept when switching between the two views.
+    let current = initial;
+    let read = () => current;
+    const show = (mode: LabelMode) => {
+      current = read();
+      labelMode = mode;
+      localStorage.setItem(LABEL_MODE_KEY, mode);
+      for (const b of ctxPop.querySelectorAll<HTMLElement>("[data-label-mode]")) b.setAttribute("aria-checked", String(b.dataset.labelMode === mode));
+      if (mode === "source") {
+        body.innerHTML = `<input class="ctx-input" data-key="label" type="text" spellcheck="false" autocomplete="off" placeholder="${placeholder}" />`;
+        foot.innerHTML = `Markdown and <code>\\n</code> work · <kbd>Enter</kbd> apply · empty: ${node ? "no text" : "no label"}`;
+        const input = body.querySelector<HTMLInputElement>("input")!;
+        input.value = current;
+        read = () => input.value;
+        input.addEventListener("keydown", (e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          apply(input.value);
+        });
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+        return;
+      }
+      body.innerHTML = `<div class="ctx-rich-tools" role="toolbar" aria-label="Format">
+          <button type="button" data-fmt="bold" title="Bold (${isMacPlatform ? "⌘" : "Ctrl+"}B)" aria-label="Bold"><b>B</b></button>
+          <button type="button" data-fmt="italic" title="Italic (${isMacPlatform ? "⌘" : "Ctrl+"}I)" aria-label="Italic"><i>I</i></button>
+          <button type="button" data-fmt="code" title="Code (monospace)" aria-label="Code"><code>&lt;/&gt;</code></button>
+        </div>
+        <div class="ctx-rich" data-key="label-rich" contenteditable="true" role="textbox" aria-multiline="true" spellcheck="false" data-placeholder="${placeholder}">${linesToHtml(textToLines(rawToText(current)))}</div>`;
+      foot.innerHTML = `<kbd>Enter</kbd> apply · <kbd>Shift+Enter</kbd> new line · empty: ${node ? "no text" : "no label"}`;
+      const rich = body.querySelector<HTMLElement>(".ctx-rich")!;
+      read = () => textToRaw(linesToText(richLines(rich)));
+      document.execCommand("styleWithCSS", false, "false");
+      const tools = [...body.querySelectorAll<HTMLButtonElement>("[data-fmt]")];
+      /** Light up the buttons for the style at the cursor. */
+      const sync = () => {
+        if (!rich.isConnected) return document.removeEventListener("selectionchange", sync);
+        const sel = window.getSelection();
+        const inside = !!sel?.anchorNode && rich.contains(sel.anchorNode);
+        for (const b of tools) {
+          const on = !inside ? false : b.dataset.fmt === "code" ? !!(sel!.anchorNode instanceof Element ? sel!.anchorNode : sel!.anchorNode!.parentElement)?.closest("code") : document.queryCommandState(b.dataset.fmt!);
+          b.classList.toggle("on", on);
+        }
+      };
+      document.addEventListener("selectionchange", sync);
+      for (const b of tools) {
+        // Keep the selection in the text while clicking a button.
+        b.addEventListener("pointerdown", (e) => e.preventDefault());
+        b.addEventListener("click", () => {
+          rich.focus();
+          if (b.dataset.fmt === "code") toggleCode(rich);
+          else document.execCommand(b.dataset.fmt!);
+          sync();
+        });
+      }
+      rich.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        if (e.shiftKey) document.execCommand("insertLineBreak");
+        else apply(read());
+      });
+      // Pasted text comes in plain (styles of other pages don't belong in a label).
+      rich.addEventListener("paste", (e) => {
+        e.preventDefault();
+        const t = e.clipboardData?.getData("text/plain") ?? "";
+        t.split("\n").forEach((line, i) => {
+          if (i) document.execCommand("insertLineBreak");
+          if (line) document.execCommand("insertText", false, line);
+        });
+      });
+      requestAnimationFrame(() => {
+        rich.focus();
+        const range = document.createRange();
+        range.selectNodeContents(rich);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+      });
+    };
+    for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-label-mode]")) {
+      b.addEventListener("click", () => b.dataset.labelMode !== labelMode && show(b.dataset.labelMode as LabelMode));
+    }
+    show(labelMode);
     ctxPop.querySelector(".ctx-link")?.addEventListener("click", () => commit(null));
-    requestAnimationFrame(() => {
-      input.focus();
-      input.select();
-    });
     return;
   }
   if (ctxPanel === "style") {

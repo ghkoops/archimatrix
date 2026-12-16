@@ -122,3 +122,66 @@ t -> x
     expect(layout.boxes.get("browser")).toBeDefined();
   });
 });
+
+describe("lane title font", () => {
+  const src = (attrs: string) => `diagram fmc-petri "F"\nlane a "Agent" { ${attrs}\n  place p\n}\n`;
+  const title = (svg: string) => /<text[^>]*>(?:(?!<\/text>).)*Agent(?:(?!<\/text>).)*<\/text>/.exec(svg)![0];
+  it("is bold italic by default; font-style / font-weight change it", () => {
+    const def = render(src(""));
+    expect(title(def.svg!)).toMatch(/font-style="italic"/);
+    expect(title(def.svg!)).toMatch(/font-weight="bold"/);
+    const plain = render(src("font-style: normal; font-weight: normal"));
+    expect(plain.diagnostics).toEqual([]);
+    expect(title(plain.svg!)).not.toMatch(/font-style="italic"/);
+    expect(title(plain.svg!)).not.toMatch(/font-weight="bold"/);
+    const viaStyle = render(src("") + "style lane { font-style: normal }\n");
+    expect(title(viaStyle.svg!)).not.toMatch(/font-style="italic"/);
+    expect(title(viaStyle.svg!)).toMatch(/font-weight="bold"/);
+  });
+
+  it("warns on bad values and on other kinds", () => {
+    expect(render(src("font-style: oblique")).diagnostics.map((d) => d.message)).toContain(`Invalid font-style "oblique" (expected: normal or italic)`);
+    expect(render(`diagram fmc-petri "F"\nplace p { font-weight: bold }\n`).diagnostics.map((d) => d.message)).toContain(`"font-weight" only applies to lanes`);
+  });
+});
+
+describe("aligning lane areas", () => {
+  const src = (attrs: string) => `diagram fmc-petri "A"
+layout {
+  ready  .   .
+  .      t   s
+  .      .   u
+}
+lane user "User" {
+  place ready marked
+  transition t "T"
+}
+lane be "Backend" { ${attrs}
+  place s
+  transition u "U"
+}
+ready -> t
+t.right -> s.left
+s -> u
+`;
+  const boxes = (text: string) => {
+    const { model } = buildModel(parse(text).ast!);
+    return layoutModel(model).boxes;
+  };
+  it("align-top: <lane> extends the area up to that lane's first row", () => {
+    expect(render(src("align-top: user")).diagnostics).toEqual([]);
+    const before = boxes(src(""));
+    expect(before.get("be")!.y).toBeGreaterThan(before.get("user")!.y);
+    const after = boxes(src("align-top: user"));
+    expect(after.get("be")!.y).toBe(after.get("user")!.y);
+    // The row below no longer makes room for the title: the diagram gets shorter.
+    expect(after.get("s")!.y).toBeLessThan(before.get("s")!.y);
+  });
+
+  it("align: <node> top works with a node's cells too; a foreign node inside is still an error", () => {
+    const viaNode = boxes(src("align: ready top"));
+    expect(viaNode.get("be")!.y).toBe(viaNode.get("user")!.y);
+    const into = render(src("align-left: ready"));
+    expect(into.diagnostics.map((d) => d.message).some((m) => /overlap|sits in the area/.test(m))).toBe(true);
+  });
+});

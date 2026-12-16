@@ -324,13 +324,19 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
   }
   // ER arc attributes: only on edges, only in ER diagrams.
   const ER_ARC = new Set(["card-from", "card-to", "role-from", "role-to"]);
+  /** Lane attributes (dividers, title font): a warning elsewhere. */
+  const LANE_ONLY = new Set(["border", "stroke-dasharray", "font-style", "font-weight"]);
   for (const n of model.nodes.values()) {
     for (const a of n.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to edges of ER diagrams`, a.loc));
     // Lane divider lines (Petri nets).
-    for (const a of n.attrs) if ((a.key === "border" || a.key === "stroke-dasharray") && n.kind !== "lane") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+    for (const a of n.attrs) if (LANE_ONLY.has(a.key) && n.kind !== "lane") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+    for (const a of n.attrs) {
+      const v = String(a.values[0]);
+      if (a.key === "shape" && (v === "vertical" || v === "horizontal") && n.kind !== "nop") diagnostics.push(warning(`"shape: ${v}" only applies to NOPs`, a.loc));
+    }
   }
   for (const e of model.edges) {
-    for (const a of e.attrs) if (a.key === "border" || a.key === "stroke-dasharray") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+    for (const a of e.attrs) if (LANE_ONLY.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
   }
   for (const e of model.edges) {
     for (const a of e.attrs) {

@@ -156,9 +156,27 @@ export function isSmall(n: ModelNode): boolean {
   return isRelationSquare(n) || n.kind === "nop" || n.kind === "channel" || (n.kind === "place" && !n.children.length);
 }
 
+/**
+ * A NOP's bar stands upright (`shape: vertical`), or by default when more of its arcs name a
+ * left / right side than a top / bottom one (the bar lies across the flow).
+ */
+export function nopVertical(n: ModelNode, s: Style, model: Model | null): boolean {
+  if (s.nopShape) return s.nopShape === "vertical";
+  let across = 0;
+  let along = 0;
+  for (const e of model?.edges ?? []) {
+    for (const end of [e.from, e.to]) {
+      if (end.id !== n.id || !end.side) continue;
+      if (end.side === "left" || end.side === "right") across++;
+      else along++;
+    }
+  }
+  return across > along;
+}
+
 /** Size of a small node. */
-export function smallSize(n: ModelNode, s: Style): { w: number; h: number } {
-  if (n.kind === "nop") return { w: PETRI.nopW, h: PETRI.nopH };
+export function smallSize(n: ModelNode, s: Style, model: Model | null = null): { w: number; h: number } {
+  if (n.kind === "nop") return nopVertical(n, s, model) ? { w: PETRI.nopH, h: PETRI.nopW } : { w: PETRI.nopW, h: PETRI.nopH };
   if (n.kind === "channel") return { w: CHANNEL.size, h: CHANNEL.size };
   if (n.kind === "place") {
     const d = s.capacity !== null ? PETRI.bigPlace : PETRI.place;
@@ -562,7 +580,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     const s = styleOf(n);
     if (isSmall(n)) {
       // In the middle of its area; the label beside it, room kept on both sides.
-      const { w: dw, h: dh } = smallSize(n, s);
+      const { w: dw, h: dh } = smallSize(n, s, model);
       // A multi-token place shows its capacity below it.
       const capH = n.kind === "place" && s.capacity !== null ? 2 * (RELATION.gap + lineH(s)) : 0;
       if (!n.label) return { w: dw, h: dh + capH };
@@ -682,17 +700,47 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     // the lane's first row grows to fit the title.
     const gapBefore: number[] = rowH.map(() => 0);
     const laneCells: Tracks["laneCells"] = new Map();
-    for (const lane of scope.children) {
-      if (!lane.group) continue;
+    const groups = scope.children.filter((c) => c.group);
+    for (const lane of groups) {
       const ps = lane.children.map((c) => matrix.placements.get(c.id)).filter((p) => !!p);
       if (!ps.length) continue;
-      const r = {
+      laneCells.set(lane.id, {
         r0: Math.min(...ps.map((p) => p.row)),
         r1: Math.max(...ps.map((p) => p.row + p.rowSpan - 1)),
         c0: Math.min(...ps.map((p) => p.col)),
         c1: Math.max(...ps.map((p) => p.col + p.colSpan - 1)),
-      };
-      laneCells.set(lane.id, r);
+      });
+    }
+    // `align-top: <lane|node>` (and the other sides) extends a lane's area to that lane's area,
+    // or that node's cells, on that side: e.g. lanes side by side start in the same row.
+    const extended = new Set<string>();
+    const extend = (lane: ModelNode, path: Set<string>) => {
+      const r = laneCells.get(lane.id);
+      if (!r || extended.has(lane.id) || path.has(lane.id)) return;
+      path.add(lane.id);
+      const s = styleOf(lane);
+      const attr = [...lane.attrs].reverse().find((a) => a.key.startsWith("align"));
+      for (const [side, ref] of Object.entries(s.alignTo) as [AlignSide, string][]) {
+        const other = model.nodes.get(ref);
+        if (other?.group) extend(other, path);
+        const p = matrix.placements.get(ref);
+        const o = laneCells.get(ref) ?? (p ? { r0: p.row, r1: p.row + p.rowSpan - 1, c0: p.col, c1: p.col + p.colSpan - 1 } : null);
+        if (!o) {
+          diagnostics.push(warning(`Lane "${lane.id}" cannot align with "${ref}": it is not a lane or node in the layout of ${owner}`, attr?.loc ?? lane.idLoc));
+          continue;
+        }
+        if (side === "top") r.r0 = Math.min(r.r0, o.r0);
+        else if (side === "bottom") r.r1 = Math.max(r.r1, o.r1);
+        else if (side === "left") r.c0 = Math.min(r.c0, o.c0);
+        else if (side === "right") r.c1 = Math.max(r.c1, o.c1);
+        else diagnostics.push(warning(`Lanes align only their sides (top, bottom, left, right), not "${side}"`, attr?.loc ?? lane.idLoc));
+      }
+      extended.add(lane.id);
+    };
+    for (const lane of groups) extend(lane, new Set());
+    for (const lane of groups) {
+      const r = laneCells.get(lane.id);
+      if (!r) continue;
       const room = (r.r0 === 0 ? sizing.padding : sizing.gapY) / 2;
       const title = lane.label ? reserve(lane).top : 0;
       gapBefore[r.r0] = Math.max(gapBefore[r.r0]!, title + DEFAULTS.laneTitleGap - room);
@@ -741,7 +789,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       return;
     }
     if (isSmall(child)) {
-      const { w: dw, h: dh } = smallSize(child, s0);
+      const { w: dw, h: dh } = smallSize(child, s0, model);
       const box = { x: area.x + (area.w - dw) / 2, y: area.y + (area.h - dh) / 2, w: dw, h: dh };
       boxes.set(child.id, box);
       radii.set(child.id, child.kind === "place" || child.kind === "channel" ? dw / 2 : 0);
@@ -836,6 +884,8 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     const resolve = (n: ModelNode, path: Set<string>) => {
       if (done.has(n.id)) return;
       done.add(n.id);
+      // Group lanes align their cell areas instead (see tracks).
+      if (n.group) return;
       const s = styleOf(n);
       const attr = [...n.attrs].reverse().find((a) => a.key.startsWith("align"));
       const loc = attr?.loc ?? n.idLoc;
