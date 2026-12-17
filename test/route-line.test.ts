@@ -36,6 +36,32 @@ style .fan { ${rule} }
 `;
 
 describe("route-y / route-x", () => {
+  it("follows a named edge's bend, not the stub out of its port", () => {
+    const { svg, diagnostics } = render(`diagram fmc-petri "B"
+layout {
+  .  .  a  .  b
+  .  .  .  .  .
+  c  .  .  .  d
+}
+transition a "A"
+place b
+transition c "C"
+place d
+a.bottom -> b.left #bend
+c.bottom -> d.left { route-x: bend }
+`);
+    expect(diagnostics).toEqual([]);
+    const p = paths(svg!);
+    // The longest vertical part of each path: the bend (the stub below the port is short).
+    const bend = (pts: { x: number; y: number }[]) => {
+      const v = pts.slice(1).flatMap((q, i) => (Math.abs(q.x - pts[i]!.x) < 0.5 ? [{ x: q.x, len: Math.abs(q.y - pts[i]!.y) }] : []));
+      return v.sort((m, n) => n.len - m.len)[0]!.x;
+    };
+    const stub = p.get(0)![0]!.x;
+    expect(bend(p.get(0)!)).not.toBeCloseTo(stub, 0);
+    expect(bend(p.get(1)!)).toBeCloseTo(bend(p.get(0)!), 0);
+  });
+
   it("runs the horizontal parts in the gap between two nodes, on one shared line", () => {
     const { svg, diagnostics } = render(FAN("route-y: t1 t2"));
     expect(diagnostics).toEqual([]);

@@ -167,11 +167,20 @@ export function routeEdges(
     }
     return (lo + hi) / 2;
   };
-  /** Coordinate of the segments along `axis` (x: vertical ones), the middle one preferred; null if none. */
+  /**
+   * Coordinate of the segments along `axis` (x: vertical ones): the longest of the inner ones (the
+   * middle one on a tie), so a short stub out of a port does not stand for the edge's bend; null if none.
+   */
   const runOf = (pts: Point[], axis: "x" | "y"): number | null => {
     const along = segments(pts).filter(([p, q]) => (axis === "x" ? Math.abs(p.x - q.x) < 0.5 && Math.abs(p.y - q.y) > 0.5 : Math.abs(p.y - q.y) < 0.5 && Math.abs(p.x - q.x) > 0.5));
     const inner = along.length > 2 ? along.slice(1, -1) : along;
-    const s = inner[Math.floor((inner.length - 1) / 2)];
+    const len = (s: Seg) => Math.abs(s[1].x - s[0].x) + Math.abs(s[1].y - s[0].y);
+    const mid = (inner.length - 1) / 2;
+    let s: Seg | undefined;
+    inner.forEach((x, i) => {
+      const best = s ? len(s) : -1;
+      if (len(x) > best + 0.5 || (Math.abs(len(x) - best) <= 0.5 && Math.abs(i - mid) < Math.abs(inner.indexOf(s!) - mid))) s = x;
+    });
     return s ? s[0][axis] : null;
   };
   /** Segments of each routed edge (to let edges on a shared route line overlap). */
