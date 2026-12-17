@@ -71,7 +71,7 @@ import {
   type Sel,
 } from "./multicursor.js";
 import { BOX_SELECT, isBoxSelect, loadBoxSelect, saveBoxSelect, type BoxSelect } from "./shortcuts.js";
-import { COMMANDS, DEFAULTS, commandFor, fromEvent, loadKeyboardLayout, loadShortcuts, same, saveShortcuts, shortcutLabel, type Command } from "./shortcuts.js";
+import { COMMANDS, DEFAULTS, commandFor, fromEvent, isMac, loadKeyboardLayout, loadShortcuts, same, saveShortcuts, shortcutLabel, type Command } from "./shortcuts.js";
 
 /**
  * archimatrix live editor: renders in the browser on every change (the library has no
@@ -622,6 +622,107 @@ function openRename() {
   });
   input.addEventListener("blur", () => setTimeout(() => renameBox === box && closeRename(false), 100));
 }
+
+// ------------------------------------------------------------------ editor: context menu
+
+/**
+ * Right-click in the source: the editor's commands, with their shortcuts, where they apply
+ * (others are greyed out). Shift+right-click keeps the browser's own menu.
+ */
+let editorMenu: HTMLElement | null = null;
+
+function closeEditorMenu() {
+  editorMenu?.remove();
+  editorMenu = null;
+}
+
+function openEditorMenu(x: number, y: number) {
+  closeEditorMenu();
+  const text = doc();
+  const [a, b] = [selFrom(), selTo()];
+  const tok = idAt(text, a);
+  const check = tok ? rename(text, tok.word, `${tok.word}_x${Date.now()}`) : null;
+  const renamable = !!check && !("error" in check && check.error.includes("not a node id"));
+  const notation = toggleNotation(text, a, b);
+  const key = (c: Command) => (shortcuts[c] ? shortcutLabel(shortcuts[c]) : "");
+  type Item = { id: string; label: string; icon: string; kbd?: string; enabled: boolean } | "sep";
+  const items: Item[] = [
+    { id: "rename", label: renamable ? `Rename “${tok!.word}”…` : "Rename id…", icon: "edit", kbd: key("rename"), enabled: renamable },
+    {
+      id: "notation",
+      label: "error" in notation ? "Expand / collapse notation" : notation.mode === "expand" ? "Expand to full notation" : "Collapse to short notation",
+      icon: "error" in notation || notation.mode === "expand" ? "expand" : "collapse-full",
+      kbd: key("notation"),
+      enabled: !("error" in notation),
+    },
+    { id: "toggleComment", label: "Comment / uncomment", icon: "code", kbd: key("toggleComment"), enabled: true },
+    { id: "format", label: "Format source", icon: "format", kbd: key("format"), enabled: true },
+    "sep",
+    { id: "fold", label: "Fold block", icon: "minus", kbd: key("fold"), enabled: !!blockAtCursor() },
+    { id: "unfold", label: "Unfold", icon: "plus", kbd: key("unfold"), enabled: markersOnCursorLine().length > 0 },
+    { id: "foldAll", label: "Fold all", icon: "collapse-full", kbd: key("foldAll"), enabled: docBlocks().blocks.length > 0 },
+    { id: "unfoldAll", label: "Unfold all", icon: "expand-full", kbd: key("unfoldAll"), enabled: folds.length > 0 },
+    "sep",
+    { id: "cut", label: "Cut", icon: "copy", kbd: shortcutLabel({ code: "KeyX", meta: isMac, ctrl: !isMac, alt: false, shift: false }), enabled: a !== b || !!multi },
+    { id: "copy", label: "Copy", icon: "copy", kbd: shortcutLabel({ code: "KeyC", meta: isMac, ctrl: !isMac, alt: false, shift: false }), enabled: a !== b || !!multi },
+    { id: "paste", label: "Paste", icon: "copy", kbd: shortcutLabel({ code: "KeyV", meta: isMac, ctrl: !isMac, alt: false, shift: false }), enabled: !!navigator.clipboard?.readText },
+    "sep",
+    { id: "settings", label: "Keyboard shortcuts…", icon: "settings", enabled: true },
+  ];
+  const menu = document.createElement("div");
+  menu.className = "editor-menu";
+  menu.setAttribute("role", "menu");
+  menu.innerHTML =
+    items
+      .map((it) =>
+        it === "sep"
+          ? `<div class="editor-menu-sep" role="separator"></div>`
+          : `<button type="button" role="menuitem" data-cmd="${it.id}" ${it.enabled ? "" : "disabled"}><svg class="icon"><use href="#i-${it.icon}" /></svg><span>${escapeHtml(it.label)}</span>${it.kbd ? `<kbd>${escapeHtml(it.kbd)}</kbd>` : ""}</button>`,
+      )
+      .join("") + `<div class="editor-menu-hint">⇧ right-click: browser menu</div>`;
+  document.body.append(menu);
+  editorMenu = menu;
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - menu.offsetHeight - 8))}px`;
+  // Keep the focus (and the selection) in the source.
+  menu.addEventListener("mousedown", (e) => e.preventDefault());
+  menu.addEventListener("click", (e) => {
+    const btn = (e.target as Element).closest<HTMLButtonElement>("button[data-cmd]");
+    if (!btn || btn.disabled) return;
+    const cmd = btn.dataset.cmd!;
+    closeEditorMenu();
+    source.focus({ preventScroll: true });
+    if (cmd === "settings") return $("settings-btn").click();
+    if (cmd === "cut" || cmd === "copy") return void document.execCommand(cmd);
+    if (cmd === "paste") {
+      void navigator.clipboard.readText().then(
+        (clip) => {
+          const dt = new DataTransfer();
+          dt.setData("text/plain", clip);
+          const ev = new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true });
+          // Our handlers (several cursors, box paste) first; otherwise insert as typed.
+          if (source.dispatchEvent(ev)) document.execCommand("insertText", false, clip);
+        },
+        () => toast("The browser didn't allow reading the clipboard: use the keyboard shortcut", "error"),
+      );
+      return;
+    }
+    runCommand(cmd as Command);
+  });
+}
+
+source.addEventListener("contextmenu", (e) => {
+  if (e.shiftKey) return;
+  e.preventDefault();
+  // A right-click outside the selection puts the cursor there first, as in other editors.
+  const pos = offsetAtPoint(e.clientX, e.clientY);
+  if (!multi && (pos < source.selectionStart || pos > source.selectionEnd)) source.setSelectionRange(pos, pos);
+  openEditorMenu(e.clientX, e.clientY);
+});
+document.addEventListener("mousedown", (e) => editorMenu && !editorMenu.contains(e.target as Node) && closeEditorMenu(), true);
+document.addEventListener("keydown", (e) => editorMenu && e.key === "Escape" && (e.preventDefault(), closeEditorMenu()), true);
+window.addEventListener("blur", closeEditorMenu);
+source.addEventListener("scroll", closeEditorMenu);
 
 /** Expand the short notation at the cursor (or in the selection), or collapse the selected arcs. */
 function toggleNotationAtCursor() {

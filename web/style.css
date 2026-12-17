@@ -2247,3 +2247,75 @@ select.ctx-input {
 .rename-hint.error {
   color: var(--error, #c0392b);
 }
+
+/* Right-click menu of the source editor: its commands and their shortcuts. */
+.editor-menu {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  min-width: 260px;
+  padding: 5px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--surface-lowest);
+  box-shadow:
+    0 6px 20px rgb(8 13 17 / 0.14),
+    0 1px 3px rgb(8 13 17 / 0.1);
+  font-family: var(--font-body);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.editor-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: none;
+  color: var(--on-surface);
+  font: 500 13px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--state);
+}
+
+.editor-menu button span {
+  flex: 1;
+}
+
+.editor-menu button .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.editor-menu button kbd {
+  margin-left: 16px;
+  color: var(--on-surface-variant);
+  font: 12px var(--font-body);
+}
+
+.editor-menu button:hover:not(:disabled) {
+  background: var(--surface-container);
+}
+
+.editor-menu button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.editor-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--outline-variant);
+}
+
+.editor-menu-hint {
+  padding: 4px 10px 2px;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+}
