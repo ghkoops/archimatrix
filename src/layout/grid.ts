@@ -800,7 +800,8 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   const wide = new Set<string>();
   /** Height of the rows a leaf spans as sized (`cell`, `rows`, gaps), before stretching. */
   const nominalH = new Map<string, number>();
-  const placeLeaf = (child: ModelNode, area: Box) => {
+  /** `pin`: sides of `area` the box keeps (node `align`); a transition is centered otherwise. */
+  const placeLeaf = (child: ModelNode, area: Box, pin: Partial<Record<"top" | "bottom" | "left" | "right", boolean>> = {}) => {
     areas.set(child.id, area);
     const s0 = styleOf(child);
     if (child.kind === "transition" && !wide.has(child.id)) {
@@ -812,7 +813,9 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
       // they keep their own height.
       const nominal = layoutScope(model, child).layout ? (nominalH.get(child.id) ?? area.h) : 0;
       const h = Math.min(area.h, Math.max(min.h, nominal));
-      const box = { x: area.x + (area.w - w) / 2, y: area.y + (area.h - h) / 2, w, h };
+      const along = (start: number, size: number, own: number, lo?: boolean, hi?: boolean) =>
+        lo && !hi ? start : hi && !lo ? start + size - own : start + (size - own) / 2;
+      const box = { x: along(area.x, area.w, w, pin.left, pin.right), y: along(area.y, area.h, h, pin.top, pin.bottom), w, h };
       boxes.set(child.id, box);
       radii.set(child.id, 0);
       // Wrap within the box (+1: rounding must not push the last word to a new line).
@@ -1041,7 +1044,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
           return;
         }
         placeCompound(n, box);
-      } else placeLeaf(n, box);
+      } else placeLeaf(n, box, { top: !!refs.top, bottom: !!refs.bottom, left: !!refs.left, right: !!refs.right });
     };
     for (const n of model.nodes.values()) resolve(n, new Set());
   };

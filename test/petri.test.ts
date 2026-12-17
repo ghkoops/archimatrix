@@ -215,4 +215,20 @@ p.bottom -> c.top "3" { label: right; align: lead }
         for (const x of dividers) expect(Math.abs(p.x - x) < 1 && Math.abs(q.x - x) < 1).toBe(false);
       }
   });
+  it("keeps a transition's aligned top when its row is taller", () => {
+    const src = pn(`layout {
+  s  .  .
+  s  a  b
+}
+transition s "S" { min-height: 200 }
+transition a "A" { align-top: b }
+transition b "B\\nB\\nB\\nB"
+`);
+    const { layout, diagnostics } = compile(src);
+    expect(diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+    const a = layout!.boxes.get("a")!;
+    const b = layout!.boxes.get("b")!;
+    expect(a.y).toBeCloseTo(b.y);
+    expect(a.h).toBeLessThan(b.h);
+  });
 });
