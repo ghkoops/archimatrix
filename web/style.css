@@ -1438,16 +1438,40 @@ body.resizing.stacked {
   display: none;
 }
 
-.ctx-id {
-  max-width: 180px;
+#ctx .ctx-id {
+  max-width: 220px;
+  height: 26px;
   margin-right: 4px;
-  padding: 3px 8px;
-  overflow: hidden;
+  padding: 0 6px 0 8px;
   border-radius: var(--r);
   background: var(--surface-container);
   color: var(--on-surface-variant);
   font: 13px var(--font-mono);
+}
+
+#ctx .ctx-id span {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#ctx .ctx-id .icon {
+  width: 13px;
+  height: 13px;
+  opacity: 0.5;
+}
+
+#ctx .ctx-id:hover .icon {
+  opacity: 1;
+}
+
+#ctx .ctx-id:hover {
+  background: var(--surface-container-high, var(--surface-container));
+  color: var(--on-surface);
+}
+
+#ctx .ctx-id.copied {
+  background: var(--amber-container);
+  color: var(--on-amber-container);
 }
 
 #ctx button {

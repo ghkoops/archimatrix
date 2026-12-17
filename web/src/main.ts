@@ -563,6 +563,8 @@ function runCommand(command: Command) {
       return openRename();
     case "notation":
       return toggleNotationAtCursor();
+    case "suggest":
+      return openCompletion(true);
   }
 }
 
@@ -655,6 +657,7 @@ function openEditorMenu(x: number, y: number) {
       kbd: key("notation"),
       enabled: !("error" in notation),
     },
+    { id: "suggest", label: "Show suggestions", icon: "search", kbd: key("suggest"), enabled: true },
     { id: "toggleComment", label: "Comment / uncomment", icon: "code", kbd: key("toggleComment"), enabled: true },
     { id: "format", label: "Format source", icon: "format", kbd: key("format"), enabled: true },
     "sep",
@@ -1082,6 +1085,14 @@ boxSelectEl.addEventListener("change", () => {
 // ------------------------------------------------------------------ settings: keyboard shortcuts
 
 let shortcuts = loadShortcuts();
+/** Shortcuts named in the page (toolbar, status bar) follow the settings. */
+function updateShortcutHints() {
+  $("format-kbd").textContent = shortcutLabel(shortcuts.format);
+  const hint = $("suggest-hint");
+  const key = shortcuts.suggest ? shortcutLabel(shortcuts.suggest) : "";
+  hint.textContent = key ? `${key}: suggestions` : "";
+  hint.title = key ? `Suggestions open while you type; ${key} opens them anywhere (Settings: keyboard shortcuts)` : "";
+}
 /** The command whose shortcut is being recorded in the settings. */
 let recording: Command | null = null;
 const settingsDialog = $("settings-dialog") as HTMLDialogElement;
@@ -1109,7 +1120,7 @@ function setShortcut(id: Command, s: (typeof shortcuts)[Command]) {
   }
   shortcuts[id] = s;
   saveShortcuts(shortcuts);
-  $("format-kbd").textContent = shortcutLabel(shortcuts.format);
+  updateShortcutHints();
   gutterKey = "";
   updateGutter();
 }
@@ -1162,14 +1173,14 @@ $("shortcuts-reset").addEventListener("click", () => {
   recording = null;
   shortcuts = { ...DEFAULTS };
   saveShortcuts(shortcuts);
-  $("format-kbd").textContent = shortcutLabel(shortcuts.format);
+  updateShortcutHints();
   gutterKey = "";
   updateGutter();
   renderShortcuts();
 });
 settingsDialog.addEventListener("close", () => (recording = null));
 settingsDialog.addEventListener("click", (e) => e.target === settingsDialog && settingsDialog.close());
-void loadKeyboardLayout().then(() => ($("format-kbd").textContent = shortcutLabel(shortcuts.format)));
+void loadKeyboardLayout().then(updateShortcutHints);
 
 // ------------------------------------------------------------------ editor: autocompletion
 
@@ -1341,7 +1352,7 @@ function moveCompletion(delta: number) {
 
 /** Keys while the suggestions are open (in the editor or the search field); true if handled. */
 function completionKey(e: KeyboardEvent): boolean {
-  if (e.key === " " && e.ctrlKey && !e.metaKey && !e.altKey) {
+  if (commandFor(e, shortcuts) === "suggest") {
     e.preventDefault();
     openCompletion(true);
     return true;
@@ -1625,8 +1636,10 @@ function refreshContext() {
   }
   const { node, edge, map } = info;
   const template = node && doc().slice(node.idStart, node.idEnd) !== node.id;
-  ctxId.textContent = info.part ? `${node!.id} · row ${info.part.index + 1}` : node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
-  ctxId.title = template ? "Declared in a template: edits change every instance" : "";
+  $("ctx-id-text").textContent = info.part ? `${node!.id} · row ${info.part.index + 1}` : node ? node.id : edge!.partition ? `partition ${edge!.from}` : `${edge!.from} → ${edge!.to}`;
+  // What a click copies: the node's id; for an edge, its ends as written in an arc.
+  ctxId.dataset.copy = node ? node.id : edge!.partition ? edge!.from : `${edge!.from} -> ${edge!.to}`;
+  ctxId.title = `Copy “${ctxId.dataset.copy}” to the clipboard${template ? " (declared in a template: edits change every instance)" : ""}`;
   const where = node ? layoutOf(map, node) : null;
   for (const b of ctxBar.querySelectorAll<HTMLButtonElement>("button")) {
     const act = b.dataset.act!;
@@ -2577,6 +2590,26 @@ function renderPanel() {
   });
 }
 
+ctxId.addEventListener("click", () => {
+  const value = ctxId.dataset.copy;
+  if (!value) return;
+  const done = () => {
+    ctxId.classList.add("copied");
+    setTimeout(() => ctxId.classList.remove("copied"), 900);
+    toast(`Copied “${value}”`);
+  };
+  navigator.clipboard?.writeText(value).then(done, () => {
+    // No clipboard API (e.g. not a secure context): the old way.
+    const t = document.createElement("textarea");
+    t.value = value;
+    document.body.append(t);
+    t.select();
+    const ok = document.execCommand("copy");
+    t.remove();
+    if (ok) done();
+    else toast("Could not copy to the clipboard", "error");
+  });
+});
 ctxBar.addEventListener("click", (e) => {
   const b = (e.target as Element).closest<HTMLButtonElement>("button[data-act]");
   if (b && !b.disabled) runAction(b.dataset.act!);
@@ -2959,7 +2992,7 @@ source.addEventListener("compositionend", () => {
   composing = false;
   scheduleAutoFormat();
 });
-$("format-kbd").textContent = shortcutLabel(shortcuts.format);
+updateShortcutHints();
 
 /** The diagram's title (`diagram <type> "Title"`), if any. */
 function diagramTitle(text: string): string | null {

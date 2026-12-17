@@ -178,7 +178,7 @@
             <div id="preview" class="artboard"></div>
             <!-- Context menu of the clicked node or edge: edits its declaration in the source. -->
             <div id="ctx" role="toolbar" aria-label="Element actions" hidden>
-              <span id="ctx-id" class="ctx-id"></span>
+              <button type="button" id="ctx-id" class="ctx-id" title="Copy the id to the clipboard"><span id="ctx-id-text"></span><svg class="icon"><use href="#i-copy" /></svg></button>
               <button type="button" data-act="label"><svg class="icon"><use href="#i-edit" /></svg><span>Label</span></button>
               <button type="button" data-act="move" data-for="node"><svg class="icon"><use href="#i-pan" /></svg><span>Move</span></button>
               <button type="button" data-act="style"><svg class="icon"><use href="#i-palette" /></svg><span>Style</span></button>
@@ -238,7 +238,7 @@
             <span id="status-text">Ready</span>
           </button>
           <span id="cursor-pos" class="mono-sm muted">Ln 1, Col 1</span>
-          <span class="mono-sm muted" title="Suggestions open while you type; Ctrl+Space opens them anywhere">Ctrl+Space: suggestions</span>
+          <span id="suggest-hint" class="mono-sm muted"></span>
         </div>
         <span id="status-metrics" class="mono-sm muted"></span>
       </footer>
@@ -274,7 +274,7 @@
         </form>
       </dialog>
 
-      <!-- Autocompletion: opens while typing, or with Ctrl+Space. -->
+      <!-- Autocompletion: opens while typing, or with its shortcut (default Ctrl+Space, ⌥Space on macOS). -->
       <div id="complete" hidden>
         <div class="complete-search">
           <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>

@@ -4,7 +4,7 @@
  * on every keyboard layout.
  */
 
-export type Command = "toggleComment" | "fold" | "unfold" | "foldAll" | "unfoldAll" | "format" | "rename" | "notation";
+export type Command = "toggleComment" | "fold" | "unfold" | "foldAll" | "unfoldAll" | "format" | "rename" | "notation" | "suggest";
 
 export type Shortcut = { code: string; meta: boolean; ctrl: boolean; alt: boolean; shift: boolean };
 
@@ -18,6 +18,7 @@ export const COMMANDS: { id: Command; label: string }[] = [
   { id: "unfoldAll", label: "Unfold all blocks" },
   { id: "format", label: "Format the source" },
   { id: "rename", label: "Rename the id at the cursor everywhere" },
+  { id: "suggest", label: "Show suggestions at the cursor" },
   { id: "notation", label: "Short ⇄ full notation: expand the chain at the cursor, or collapse the selected arcs" },
 ];
 
@@ -33,6 +34,8 @@ export const DEFAULTS: Record<Command, Shortcut | null> = {
   format: mod("KeyF", { shift: true }),
   rename: { code: "F2", meta: false, ctrl: false, alt: false, shift: false },
   notation: mod("KeyE", { shift: true }),
+  // ⌃Space switches the input source on macOS (the browser never sees it): ⌥Space there.
+  suggest: { code: "Space", meta: false, ctrl: !isMac, alt: isMac, shift: false },
 };
 
 const STORAGE_KEY = "archimatrix.shortcuts";
