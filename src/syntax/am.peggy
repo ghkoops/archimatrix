@@ -7,7 +7,7 @@
 // Comments start with `//` and run to end of line.
 
 {{
-  const KEYWORDS = new Set(["diagram", "agent", "storage", "layout", "sizing", "style", "template", "use", "titleblock"]);
+  const KEYWORDS = new Set(["diagram", "agent", "storage", "layout", "sizing", "style", "template", "use", "titleblock", "theme"]);
 
   /**
    * An arc chain (`a -> b -> c`, `a, b -> t`, `(p) -> [t "T"]`) as plain statements: the nodes
@@ -114,6 +114,7 @@ Statements
 
 Statement
   = TitleBlock
+  / Theme
   / Partition
   / Template
   / Layout
@@ -164,6 +165,7 @@ Block
 
 BlockItem
   = Attr
+  / Theme
   / AttributeLine
   / Partition
   / Use
@@ -315,6 +317,29 @@ TitleBlock
 TitleField
   = key:AttrKey _ ":" _ value:(q:String { return q; } / raw:$(!"//" [^;\r\n}])+ { return raw.trim().replace(/[ \t]+/g, " "); }) _ (";" / &("\r"? "\n" / "}" / "//")) {
       return { kind: "attr", key, values: [value], loc: location() };
+    }
+
+// theme <name> { background: …; font-scale: 1.2 }: a built-in look, with overrides (top level).
+// theme dark { … } uses a built-in theme; theme corp: dark { … } makes an own one, named corp,
+// from it. The block holds theme keys and per-kind styles (`storage { fill: … }`).
+Theme
+  = "theme" !IdChar _ name:IdWithLoc parent:(_ ":" _ @IdWithLoc)? body:(_ @ThemeBlock)? _ &(Comment / EOL / EOF / "}") {
+      return {
+        kind: "theme", name: name.id, nameLoc: name.loc,
+        parent: parent?.id ?? null, parentLoc: parent?.loc ?? null,
+        attrs: (body ?? []).filter((i) => i.kind === "attr"),
+        kinds: (body ?? []).filter((i) => i.kind === "themeKind"),
+        loc: location(),
+      };
+    }
+
+ThemeBlock
+  = "{" items:(__ @(Attr / ThemeKind))* __ "}" { return items; }
+
+// The kind names are keywords, so a plain word rather than an Id.
+ThemeKind
+  = name:$([a-zA-Z_] IdChar*) nameLoc:("" { return location(); }) _ attrs:AttrBlock {
+      return { kind: "themeKind", name, nameLoc, attrs, loc: location() };
     }
 
 // ---------------------------------------------------------------- templates

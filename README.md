@@ -80,6 +80,7 @@ archimatrix render diagram.am -o diagram.png   # PNG (type from the extension, o
 archimatrix render diagram.am -o d.png --width 1600   # size: --width, --height (fit inside), --scale 2
 archimatrix render diagram.am -o d.svg -o d.png -w    # several outputs (also with watch)
 archimatrix render diagram.am -t txt                  # ASCII art (or -o d.txt); no title block
+archimatrix render diagram.am -o d.png --theme dark   # another built-in theme than the diagram's `theme` line
 archimatrix watch diagram.am -o out.svg        # re-render on change (same as render -w)
 archimatrix watch diagram.am -o out.svg -f     # ...and reformat the .am file on every change
 archimatrix check diagram.am other.am          # validate only, exit 1 on errors

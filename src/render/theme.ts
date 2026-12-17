@@ -120,7 +120,19 @@ export type StyleTarget =
   | "partition";
 
 export interface Theme {
+  /** Name of the built-in theme it starts from (`theme <name>`). */
+  name?: string;
   background: string;
+  /** Fill of Petri subnets (transition- or place-bordered) without a `fill` of their own. */
+  subnetFill: string;
+  /** Hand-drawn outlines: 0 (or missing) draws exact lines, 1 a steady hand, 3 a hasty one. */
+  roughness?: number;
+  /**
+   * Named colours (`primary`, `primary-soft`, `error`, …): usable wherever a colour goes
+   * (`stroke: accent`), and as classes (`.error`: soft fill, strong outline) unless the diagram
+   * defines that class itself.
+   */
+  palette?: Record<string, string>;
   /** Per node kind and for edges; missing `state` / `entity` / `relation` fall back to `storage`. */
   styles: Record<"agent" | "storage" | "edge", Style> &
     Partial<Record<"channel" | "state" | "entity" | "relation" | "transition" | "place" | "nop" | "lane", Style>>;
@@ -175,7 +187,9 @@ const base: Style = {
 };
 
 export const defaultTheme: Theme = {
+  name: "default",
   background: "#ffffff",
+  subnetFill: "#e9ebee",
   styles: {
     // FMC: node outlines are drawn clearly heavier than connections.
     agent: { ...base, strokeWidth: 2 },
@@ -551,7 +565,20 @@ export function resolveStyle(
     ...(id === null ? [] : byScope((r) => typeof r.selector === "object" && "id" in r.selector && r.selector.id === id)),
     ...inline,
   ];
-  return applyAttrs(base, withoutReset(attrs), diagnostics);
+  const p = theme.palette ?? {};
+  // A palette name used as a class the diagram doesn't define: soft fill, outline in the colour.
+  let start = base;
+  for (const c of classes) {
+    if (!p[c] || rules.some((r) => typeof r.selector === "object" && "class" in r.selector && r.selector.class === c)) continue;
+    start = { ...start, fill: p[`${c}-soft`] ?? p[c]!, stroke: p[c]!, iconColor: p[c]!, ...(c === "muted" ? { color: p[c]! } : {}) };
+  }
+  const s = applyAttrs(start, withoutReset(attrs), diagnostics);
+  // Palette names as colours: `stroke: accent`.
+  for (const f of ["fill", "stroke", "color", "iconColor"] as const) {
+    const v = s[f];
+    if (v && p[v]) s[f] = p[v];
+  }
+  return s;
 }
 
 /** `<key>: default`: back to the theme's value. */

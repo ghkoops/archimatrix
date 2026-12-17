@@ -1,4 +1,5 @@
 import { isReset } from "./render/theme.js";
+import { PALETTE_ROLES } from "./render/themes.js";
 import type {
   Attr,
   NodeKind,
@@ -15,6 +16,7 @@ import type {
   StyleRule,
   Table,
   Template,
+  ThemeDecl,
   Use,
 } from "./syntax/ast.js";
 import { error, warning, type Diagnostic } from "./diagnostics.js";
@@ -87,6 +89,8 @@ export interface Model extends Scope {
   type: string;
   title: string | null;
   titleBlock: TitleBlock | null;
+  /** `theme <name> [: <parent>] { … }`, if given. */
+  theme: Omit<ThemeDecl, "kind"> | null;
   nodes: Map<string, ModelNode>;
   edges: Edge[];
   styles: StyleRule[];
@@ -150,6 +154,7 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     type: ast.type,
     title: ast.title,
     titleBlock: null,
+    theme: null,
     children: [],
     layout: null,
     sizing: [],
@@ -175,6 +180,11 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       switch (s.kind) {
         case "template":
           if (parent) diagnostics.push(error(`Templates are defined at the top level`, s.loc));
+          break;
+        case "theme":
+          if (parent) diagnostics.push(error(`The theme is set at the top level`, s.loc));
+          else if (model.theme) diagnostics.push(error(`Duplicate theme`, s.loc));
+          else model.theme = { name: s.name, nameLoc: s.nameLoc, parent: s.parent, parentLoc: s.parentLoc, attrs: s.attrs, kinds: s.kinds, loc: s.loc };
           break;
         case "titleblock":
           if (parent) diagnostics.push(error(`The title block is defined at the top level`, s.loc));
@@ -534,8 +544,11 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     model.styles.flatMap((s) => (typeof s.selector === "object" && "class" in s.selector ? [s.selector.class] : [])),
   );
   const uses = [...collectClassUses(ast.body), ...model.edges.flatMap((e) => e.classes.map((c, i) => ({ c, loc: e.classLocs[i]! })))];
+  // Palette names are classes too (`.error`): the roles of every theme and the theme's own colours.
+  for (const r of Object.keys(PALETTE_ROLES)) defined.add(r);
+  for (const k of model.theme?.kinds ?? []) if (k.name === "palette") for (const a of k.attrs) defined.add(a.key);
   for (const { c, loc } of uses) {
-    if (!defined.has(c)) diagnostics.push(warning(`Unknown class ".${c}" (define it with style .${c} { … })`, loc));
+    if (!defined.has(c)) diagnostics.push(warning(`Unknown class ".${c}" (define it with style .${c} { … }, or use a palette colour: ${Object.keys(PALETTE_ROLES).join(", ")})`, loc));
   }
 
   // Partition arcs: from the triangle (placed by the layout) to each part.

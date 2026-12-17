@@ -28,6 +28,8 @@ export interface RenderResult {
   ms: number;
   /** Where nodes and edges are declared, to link the source and the picture; null when it does not parse. */
   map: SourceMap | null;
+  /** The theme's named colours (`primary`, `error-soft`, …), for suggestions and swatches. */
+  palette: Record<string, string>;
 }
 
 // The worker's global scope (typed here so the file also checks against the DOM lib).
@@ -39,7 +41,7 @@ const scope = self as unknown as {
 scope.onmessage = (e) => {
   const { id, text, ascii } = e.data;
   const t0 = performance.now();
-  const { svg, diagnostics } = render(text);
+  const { svg, diagnostics, theme } = render(text);
   const ms = performance.now() - t0;
-  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, ...describe(text), ms });
+  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, ...describe(text), ms, palette: theme.palette ?? {} });
 };

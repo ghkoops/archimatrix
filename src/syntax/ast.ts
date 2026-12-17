@@ -211,7 +211,32 @@ export interface Partition {
   loc: Range;
 }
 
+/** `theme <name> { … }`: the diagram's look (a built-in theme plus overrides). */
+/** `theme <name> [: <parent>] { … }`: a built-in theme, or an own one made from `parent`. */
+export interface ThemeDecl {
+  kind: "theme";
+  name: string;
+  nameLoc: Range;
+  /** The built-in theme an own theme starts from (`theme corp: dark`). */
+  parent: string | null;
+  parentLoc: Range | null;
+  /** Keys for the whole diagram (`background`, `font-scale`, …). */
+  attrs: Attr[];
+  /** Styles of single element kinds (`storage { fill: … }`). */
+  kinds: ThemeKind[];
+  loc: Range;
+}
+
+export interface ThemeKind {
+  kind: "themeKind";
+  name: string;
+  nameLoc: Range;
+  attrs: Attr[];
+  loc: Range;
+}
+
 export type Statement =
+  | ThemeDecl
   | Layout
   | Sizing
   | NodeDecl

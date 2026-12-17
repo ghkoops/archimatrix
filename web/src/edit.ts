@@ -680,3 +680,59 @@ export function setFlag(text: string, decl: { from: number; end: number }, flag:
   const drop = flags.filter((f) => f.flag === other).map(cut);
   return [...drop, { start: insertAt, end: insertAt, text: ` ${flag}` }];
 }
+
+/**
+ * A top-level `theme <name> [: <parent>] [{ … }]` line: where its name (and the built-in theme an
+ * own theme starts from) is, and whether it has a block.
+ */
+export function themeLine(text: string): {
+  name: string;
+  parent: string | null;
+  start: number;
+  end: number;
+  nameStart: number;
+  nameEnd: number;
+  parentStart: number;
+  parentEnd: number;
+  block: boolean;
+} | null {
+  const m = /^theme[ \t]+([A-Za-z_]\w*)(?:([ \t]*:[ \t]*)([A-Za-z_]\w*))?([^\n]*)$/m.exec(text);
+  if (!m) return null;
+  const nameStart = m.index + m[0].indexOf(m[1]!, 5);
+  const nameEnd = nameStart + m[1]!.length;
+  const parentStart = m[3] ? nameEnd + m[2]!.length : -1;
+  return {
+    name: m[1]!,
+    parent: m[3] ?? null,
+    start: m.index,
+    end: m.index + m[0].length,
+    nameStart,
+    nameEnd,
+    parentStart,
+    parentEnd: m[3] ? parentStart + m[3].length : -1,
+    block: /\{/.test(m[4]!),
+  };
+}
+
+/**
+ * Switch the diagram to the built-in theme `name`. An own theme (`theme corp: dark`) keeps its
+ * name and block and starts from `name` instead; otherwise the theme in the `theme` line is
+ * renamed (its block stays), the line is added under the header, or (for `default` without a
+ * block) removed.
+ */
+export function setTheme(text: string, name: string): Edit[] {
+  const line = themeLine(text);
+  if (line?.parent) return line.parent === name ? [] : [{ start: line.parentStart, end: line.parentEnd, text: name }];
+  if (line) {
+    if (name === "default" && !line.block) {
+      const end = text[line.end] === "\n" ? line.end + 1 : line.end;
+      return [{ start: line.start, end, text: "" }];
+    }
+    return line.name === name ? [] : [{ start: line.nameStart, end: line.nameEnd, text: name }];
+  }
+  if (name === "default") return [];
+  const header = /^[ \t]*diagram\b[^\n]*(\n|$)/m.exec(text);
+  const at = header ? header.index + header[0].length : 0;
+  const nl = header && !header[1] ? "\n" : "";
+  return [{ start: at, end: at, text: `${nl}theme ${name}\n` }];
+}

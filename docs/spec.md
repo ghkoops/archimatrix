@@ -653,7 +653,7 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 
 Where they apply, from lowest to highest priority:
 
-1. theme defaults
+1. the theme (`theme <name> { … }`, see [Themes](#themes))
 2. `style agent|storage|state|entity|relation|transition|place|nop|lane|edge|partition { … }` (`style title { … }` styles the title, see [Header](#header))
 3. classes: `style .name { … }`, applied in the order the element lists them
 4. `style <id> { … }`
@@ -674,6 +674,106 @@ lane user "User" {
 ```
 
 **`<key>: default`** takes an attribute back to the theme's value: it drops every value of that key from the steps before it (`fill: default`, `min-width: default`). Each key resets on its own: `font-size: default` does not undo `font`.
+
+### Themes
+
+A theme sets the look of the whole diagram: colours, fonts and line widths of every element kind. Name a built-in theme in one top-level line, usually right under the header:
+
+```
+diagram fmc-block "Shop"
+theme pastel
+```
+
+| theme | look |
+|---|---|
+| `default` | black lines on white, Helvetica (the FMC reference sheets); the same as no `theme` line |
+| `print` | pure black on white, heavier lines, a serif font, for paper |
+| `mono` | greys and a monospace font, like a technical drawing |
+| `pastel` | soft colours per element kind (agents blue, storages amber, transitions sky, places rose …), Inter |
+| `blueprint` | white lines on blueprint blue, monospace |
+| `dark` | light lines on a dark background |
+| `sketch` | hand-drawn: wobbly pen lines, warm paper, brown ink and a handwriting font |
+| `bold` | thick lines and larger text, for slides |
+
+A block after the name adjusts the theme for every element kind at once:
+
+```
+theme dark { font-family: "Inter"; font-scale: 1.1; line-scale: 1.5; background: #000000 }
+```
+
+| key | effect |
+|---|---|
+| `background` | canvas colour (also behind edge labels, channels and relation squares) |
+| `fill` | fill of every node |
+| `stroke` | colour of every line: nodes, edges, lane dividers |
+| `color` | colour of every text |
+| `font-family` | font of every label |
+| `font-scale` | multiplies every font size, e.g. `1.2` |
+| `line-scale` | multiplies every line width, e.g. `1.5` |
+| `subnet-fill` | fill of Petri subnets that have no `fill` of their own |
+| `roughness` | hand-drawn lines: `0` exact (the default except for `sketch`), `1` a steady hand, `3` a hasty one; outlines become wobbly double pen strokes, fills and text stay exact |
+
+Single kinds, classes and elements are styled with `style` rules as usual: they apply on top of the theme (`theme dark` plus `style storage { fill: #3b2f00 }`). `<key>: default` goes back to the theme's value. An unknown theme name is an error, an unknown key or a bad value a warning; `theme` belongs at the top level and only once.
+
+The editor's **Theme** menu switches the theme (it edits the `theme` line and keeps its block), and the CLI draws with another one with `--theme <name>` (the block still applies).
+
+#### Palette
+
+Every theme has named colours for roles. Use them wherever a colour goes, and as classes; switching the theme recolours them:
+
+```
+agent   api   "API"     .primary        // soft primary fill, primary outline
+storage db    "Orders"  .error
+agent   cache "Cache"   { stroke: accent; fill: accent-soft }
+api -> db .warning                       // a warning-coloured arc
+style .legacy { stroke: muted; color: muted }
+```
+
+| role | for |
+|---|---|
+| `primary` | the key elements |
+| `secondary` | supporting elements |
+| `tertiary` | a further group |
+| `accent` | highlights, the path to look at |
+| `info` | informational, neutral notes |
+| `success` | success, healthy, done |
+| `warning` | warning, degraded, needs attention |
+| `error` | error, failure, critical |
+| `muted` | de-emphasised: optional, external, legacy |
+
+- Each role also has a `-soft` tint (`primary-soft`) for fills: the role mixed into the background, light on light themes and dark on dark ones, so the label stays readable.
+- A palette name as a class (`.error`) gives a node the soft fill and the colour as outline and icon colour (`.muted` greys the text too), and an arc the colour as its line. A class the diagram defines itself (`style .error { … }`) replaces this.
+- An own theme sets or adds colours in a `palette` block; added names work the same way (`stroke: brand`, `.brand`). A tint is mixed for every colour that has no `-soft` of its own:
+
+```
+theme corp: dark {
+  palette { primary: #2f81f7; brand: #00a884; brand-soft: #0b2e26 }
+  storage { fill: brand-soft; stroke: brand }
+}
+```
+
+The editor suggests the palette with a colour sample for every colour attribute, and the roles as classes.
+
+#### Own themes
+
+Give a theme its own name and the built-in theme it starts from, and put your changes in its block: the keys above for the whole diagram, and a block per element kind for single kinds:
+
+```
+theme corp: dark {
+  background: #101820
+  font-family: "Inter"
+  line-scale: 1.2
+  storage { fill: #3b2f00; stroke: #ffcc00 }
+  transition { fill: #1e3a5f; stroke-width: 2 }
+  edge { stroke: #ffcc00 }
+}
+```
+
+- The kinds are `agent`, `storage`, `channel`, `state`, `entity`, `relation`, `transition`, `place`, `nop`, `lane` and `edge`; `palette { … }` sets named colours (see [Palette](#palette)). Their blocks take the attributes of `style` rules (`fill`, `stroke`, `stroke-width`, `color`, `font-size`, `font-family`, …).
+- The whole-diagram keys apply first, then the kind blocks; `font-scale` and `line-scale` scale the result.
+- The name may not be a built-in theme's (`theme dark: pastel` is an error), and a name without a parent must be a built-in theme.
+- An own theme lives in its diagram: it cannot be shared between files yet.
+- The editor's **Theme** menu and the CLI's `--theme` change the built-in theme an own theme starts from; its name and block stay.
 
 ### Classes
 

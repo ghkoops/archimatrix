@@ -1,8 +1,10 @@
 import { marked } from "marked";
-import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
+import { THEMES, format, formatDiagnostics, render, renderAscii, themeOf, themePreset, type Diagnostic, type Theme } from "../../src/index.js";
+import { parse } from "../../src/syntax/parser.js";
+import type { ThemeDecl } from "../../src/syntax/ast.js";
 import { idAt, occurrences, rename } from "./rename.js";
 import { toggleNotation } from "./notation.js";
-import { complete, filter, flagsFor, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
+import { complete, filter, flagsFor, setPalette, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
 import type { Run } from "../../src/render/rich.js";
@@ -25,6 +27,8 @@ import {
   setFlag,
   setAttr,
   setLabel,
+  setTheme,
+  themeLine,
   stripTrailing,
   subtree,
   padGrid,
@@ -222,6 +226,12 @@ function finished(r: RenderResult) {
 }
 
 function show(r: RenderResult) {
+  // A source that doesn't compile has no theme: keep the last palette until it does again.
+  if (r.svg && JSON.stringify(r.palette) !== JSON.stringify(editorPalette)) {
+    editorPalette = r.palette;
+    setPalette(r.palette);
+    scheduleHighlight();
+  }
   if (r.svg) {
     preview.innerHTML = r.svg;
     addEdgeHitAreas();
@@ -363,18 +373,21 @@ function toast(message: string, kind: "ok" | "error" = "ok") {
 // ------------------------------------------------------------------ editor
 
 const KEYWORDS = new Set([
-  "diagram", "layout", "sizing", "style", "template", "use", "titleblock", "agent", "storage", "channel", "state",
+  "diagram", "layout", "sizing", "style", "template", "use", "titleblock", "theme", "agent", "storage", "channel", "state",
   "entity", "relation", "transition", "place", "nop", "lane", "edge", "title", "partition", "table",
 ]);
 const TYPES = new Set(["human", "stacked", "reified", "marked", "cell", "gap", "padding", "columns", "rows"]);
 // Comments, strings, edge operators, words (optionally an attribute name: `align:`), anything else.
 // A color attribute and its value: `fill: #eef3ff`, `stroke: red` (not `stroke-width`).
-const COLOR_ATTR = String.raw`(?<![\w-])(fill|stroke|color)(\s*:\s*)(#[0-9a-fA-F]{3,8}(?!\w)|[A-Za-z]+(?![\w-]))`;
+// Names may be the theme's palette colours (`primary-soft`).
+const COLOR_ATTR = String.raw`(?<![\w-])(fill|stroke|color|background|subnet-fill)(\s*:\s*)(#[0-9a-fA-F]{3,8}(?!\w)|[A-Za-z][\w-]*(?![\w-]))`;
 const TOKEN = new RegExp(
   COLOR_ATTR + String.raw`|(\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"?)|(<->|<R-|<r-|-R>|-r>|-o-|->|<-|--)|([A-Za-z_][\w.]*(?:-[\w.]+)*)(\s*:)?|([^"/A-Za-z_<-]+|[\s\S])`,
   "g",
 );
 const isColor = (value: string) => CSS.supports("color", value);
+/** The theme's named colours from the last render, for swatches and suggestions. */
+let editorPalette: Record<string, string> = {};
 
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -385,7 +398,8 @@ function tokensHtml(text: string): string {
     if (colorKey !== undefined) {
       const value = escapeHtml(colorValue!);
       html += `<span class="at">${colorKey}</span>${escapeHtml(colorSep!)}`;
-      html += isColor(colorValue!) ? `<span class="swatch" style="--c:${value}">${value}</span>` : value;
+      const c = editorPalette[colorValue!] ?? (isColor(colorValue!) ? colorValue! : null);
+      html += c ? `<span class="swatch" style="--c:${escapeHtml(c)}">${value}</span>` : value;
     } else if (comment !== undefined) html += `<span class="cm">${escapeHtml(comment)}</span>`;
     else if (str !== undefined) html += `<span class="str">${escapeHtml(str)}</span>`;
     else if (op !== undefined) html += `<span class="op">${escapeHtml(op)}</span>`;
@@ -1270,7 +1284,11 @@ function renderCompletion() {
         .map(
           (c, i) =>
             `<li role="option" id="complete-${i}" data-i="${i}" aria-selected="${i === index}" class="kind-${c.kind}">` +
-            (c.icon ? `<span class="badge icon">${iconPreview(c.icon, 14)}</span>` : `<span class="badge" title="${c.kind}">${KIND_BADGE[c.kind]}</span>`) +
+            (c.icon
+              ? `<span class="badge icon">${iconPreview(c.icon, 14)}</span>`
+              : c.color
+                ? `<span class="badge color" title="${escapeHtml(c.color)}" style="--c:${escapeHtml(c.color)}"></span>`
+                : `<span class="badge" title="${c.kind}">${KIND_BADGE[c.kind]}</span>`) +
             `<span class="label">${markMatch(c.label, query)}</span><span class="detail">${escapeHtml(keywordNote(c, query) ?? c.detail)}</span></li>`,
         )
         .join("")
@@ -2319,13 +2337,21 @@ function renderPanel() {
     // Classes: the element's (removable) and the defined ones to add.
     const mine = node ? node.classes : edge!.classes;
     const defined = definedClasses(text);
+    // Palette colours (`.error`, own names like `.brand`) are classes too, unless the diagram defines one.
+    const paletteClasses = new Map(
+      Object.entries(editorPalette)
+        .filter(([c]) => !c.endsWith("-soft") && !defined.has(c))
+        .map(([c, v]) => [c, `palette: outline ${v}, fill ${editorPalette[`${c}-soft`] ?? v}`] as const),
+    );
+    const known = new Map([...defined, ...paletteClasses]);
+    const chip = (c: string) => (paletteClasses.has(c) ? ` palette" style="--c:${escapeHtml(editorPalette[c]!)}` : "");
     const chainEdge = !!edge?.chain;
     const classRow = `<div class="ctx-sub">Classes</div>
       <div class="ctx-classes">${
         mine
           .map(
             (c) =>
-              `<span class="ctx-chip${defined.has(c.name) ? "" : " undefined"}" title="${escapeHtml(defined.get(c.name) ?? "not defined: add style ." + c.name + " { … }")}">.${escapeHtml(c.name)}${
+              `<span class="ctx-chip${known.has(c.name) ? chip(c.name) : " undefined"}" title="${escapeHtml(known.get(c.name) ?? "not defined: add style ." + c.name + " { … }")}">.${escapeHtml(c.name)}${
                 chainEdge ? "" : `<button type="button" data-unclass="${escapeHtml(c.name)}" aria-label="Remove class ${escapeHtml(c.name)}" title="Remove"><svg class="icon"><use href="#i-close" /></svg></button>`
               }</span>`,
           )
@@ -2335,9 +2361,9 @@ function renderPanel() {
         chainEdge
           ? `<div class="ctx-foot">An arc chain's classes belong to all its arcs: edit them in the source</div>`
           : `<div class="ctx-row wide"><span class="ctx-label">Add class</span>
-        <input class="ctx-input mono" data-key="add-class" list="ctx-dl-classes" type="text" spellcheck="false" autocomplete="off" placeholder="${defined.size ? "pick or type a name" : "name (define with style .name { … })"}" aria-label="Add a class" />
+        <input class="ctx-input mono" data-key="add-class" list="ctx-dl-classes" type="text" spellcheck="false" autocomplete="off" placeholder="${known.size ? "pick or type a name" : "name (define with style .name { … })"}" aria-label="Add a class" />
         <span></span>
-        <datalist id="ctx-dl-classes">${[...defined]
+        <datalist id="ctx-dl-classes">${[...known]
           .filter(([c]) => !mine.some((m) => m.name === c))
           .map(([c, body]) => `<option value="${escapeHtml(c)}">${escapeHtml(body)}</option>`)
           .join("")}</datalist></div>`
@@ -2364,7 +2390,7 @@ function renderPanel() {
       ${keys
         .map((k) => {
           const v = value(k);
-          const hex = v ? toHex(v) : null;
+          const hex = v ? toHex(editorPalette[v] ?? v) : null;
           return `<div class="ctx-row" data-attr="${k}">
             <span class="ctx-label">${NAMES[k]}</span>
             <label class="ctx-swatch${hex ? "" : " empty"}" style="${hex ? `--swatch:${hex}` : ""}"><input type="color" data-key="${k}-c" value="${hex ?? "#000000"}" aria-label="${NAMES[k]} color" /></label>
@@ -3263,6 +3289,7 @@ for (const t of tabs) {
 
 const menus: [HTMLButtonElement, HTMLElement][] = [
   [$("example-menu-btn"), $("example-menu")],
+  [$("theme-menu-btn"), $("theme-menu")],
   [$("export-menu-btn"), $("export-menu")],
 ];
 function closeMenus() {
@@ -3473,6 +3500,98 @@ async function loadExamples() {
   });
   return list;
 }
+
+// ------------------------------------------------------------------ themes
+
+/** A theme's swatch: its background and outline, and three colour dots (node fill, a second kind's outline, edge colour). */
+function themeSwatch(t: Theme): HTMLSpanElement {
+  const sw = document.createElement("span");
+  sw.className = "theme-swatch";
+  sw.style.background = t.background;
+  sw.style.borderColor = t.styles.agent.stroke;
+  for (const c of [t.styles.agent.fill, t.styles.storage.stroke, t.styles.transition?.fill ?? t.styles.agent.fill]) {
+    const dot = document.createElement("i");
+    dot.style.background = c;
+    dot.style.borderColor = t.styles.edge.stroke;
+    sw.append(dot);
+  }
+  return sw;
+}
+
+/** A theme menu entry: swatch, name (plus optional chip) and a one-line description. */
+function themeItem(t: Theme, name: string, description: string, chip?: string): HTMLButtonElement {
+  const item = Object.assign(document.createElement("button"), { type: "button", title: description });
+  item.setAttribute("role", "menuitem");
+  const title = Object.assign(document.createElement("span"), { className: "theme-title" });
+  title.append(Object.assign(document.createElement("span"), { textContent: name, className: "theme-name" }));
+  if (chip) title.append(Object.assign(document.createElement("span"), { textContent: chip, className: "theme-chip" }));
+  const text = Object.assign(document.createElement("span"), { className: "theme-text" });
+  text.append(title, Object.assign(document.createElement("span"), { textContent: description, className: "theme-desc" }));
+  item.append(themeSwatch(t), text);
+  return item;
+}
+
+/** The source's own theme (`theme corp: dark { … }`), if it declares one. */
+function ownTheme(text: string): ThemeDecl | null {
+  const decl = parse(text).ast?.body.find((st): st is ThemeDecl => st.kind === "theme");
+  return decl?.parent ? decl : null;
+}
+
+/**
+ * The theme menu: the source's own theme (if any) as an entry of its own, then one entry per
+ * built-in theme with a swatch. Picking a built-in theme edits the `theme` line (for an own theme:
+ * the theme it is based on); picking the own theme shows its line in the source.
+ */
+function buildThemeMenu() {
+  const ul = $("theme-list");
+  const ownLi = Object.assign(document.createElement("li"), { hidden: true });
+  ownLi.setAttribute("role", "none");
+  const builtInHeading = Object.assign(document.createElement("li"), { className: "theme-group", hidden: true });
+  builtInHeading.setAttribute("role", "presentation");
+  ul.append(ownLi, builtInHeading);
+  const items = THEMES.map((t) => {
+    const li = document.createElement("li");
+    li.setAttribute("role", "none");
+    const item = themeItem(themePreset(t.name)!, t.name, t.description);
+    item.dataset.theme = t.name;
+    item.addEventListener("click", () => {
+      closeMenus();
+      const line = themeLine(doc());
+      const own = line?.parent ? line.name : null;
+      if (applySourceEdits(setTheme(doc(), t.name))) toast(own ? `Theme ${own}: now based on ${t.name}` : `Theme: ${t.name}`);
+    });
+    li.append(item);
+    ul.append(li);
+    return item;
+  });
+  $("theme-menu-btn").addEventListener("click", () => {
+    const decl = ownTheme(doc());
+    const line = themeLine(doc());
+    ownLi.replaceChildren();
+    ownLi.hidden = builtInHeading.hidden = !decl;
+    if (decl) {
+      const changes = decl.attrs.length + decl.kinds.length;
+      const item = themeItem(themeOf(decl), decl.name, `Your own theme · ${changes} change${changes === 1 ? "" : "s"} · click to edit`, `based on ${decl.parent}`);
+      item.classList.add("current", "theme-own");
+      // A pencil badge on the swatch: this theme is made in the source, not built in.
+      const badge = Object.assign(document.createElement("span"), { className: "theme-badge", innerHTML: '<svg class="icon"><use href="#i-edit" /></svg>' });
+      item.querySelector(".theme-swatch")!.append(badge);
+      item.addEventListener("click", () => {
+        closeMenus();
+        const l = themeLine(doc());
+        if (l) selectInSource(l.nameStart, l.nameEnd);
+      });
+      ownLi.append(item);
+      builtInHeading.textContent = `Built-in: picking one changes what ${decl.name} is based on`;
+    }
+    const current = decl ? null : (line?.name ?? "default");
+    for (const item of items) {
+      item.classList.toggle("current", item.dataset.theme === current);
+      item.classList.toggle("base", !!decl && item.dataset.theme === decl.parent);
+    }
+  });
+}
+buildThemeMenu();
 
 function setDrawer(open: boolean) {
   specDrawer.hidden = !open;

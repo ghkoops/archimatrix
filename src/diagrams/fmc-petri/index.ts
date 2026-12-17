@@ -9,8 +9,6 @@ import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
 import { arrowHead, canonicalNormal, edgeLabel, edgeLabelSide, shorten } from "../fmc-block/index.js";
 
-/** Fill of subnets (transition- or place-bordered) when no `fill` is set. */
-const SUBNET_FILL = "#e9ebee";
 const STACK = DEFAULTS.stack;
 
 /** Transition-like: transitions (also transition-bordered subnets) and NOPs. */
@@ -113,7 +111,8 @@ export const fmcPetri: DiagramType = {
     if (node.children.length) {
       // Subnet: transition-bordered (angular) or place-bordered (rounded), grey, title top left.
       const rx = ctx.layout.radii.get(node.id) ?? 0;
-      const fill = s.fill === ctx.theme.styles.transition?.fill || s.fill === "#ffffff" ? SUBNET_FILL : s.fill;
+      // No `fill` of its own (the kind's fill from the theme): the theme's subnet fill.
+      const fill = s.fill === ctx.theme.styles[node.kind]?.fill || s.fill === "#ffffff" ? ctx.theme.subnetFill : s.fill;
       const rect = (b: Box) =>
         `<rect${attrs({ x: b.x, y: b.y, width: b.w, height: b.h, rx: rx || undefined })}${shapeAttrs({ ...s, fill })}/>`;
       if (node.flags.includes("stacked")) parts.push(rect({ ...box, x: box.x + STACK, y: box.y - STACK }));

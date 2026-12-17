@@ -1326,6 +1326,12 @@ body.resizing.stacked {
   color: var(--on-success-container);
 }
 
+/* A colour proposal (palette name or hex): its colour as the badge. */
+#complete-list .badge.color {
+  border: 1px solid rgb(0 0 0 / 0.2);
+  background: var(--c);
+}
+
 #complete-list .label {
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1731,6 +1737,15 @@ body.resizing.stacked {
   border-radius: 12px;
   background: var(--surface-low);
   font: 12px var(--font-mono, monospace);
+}
+
+.ctx-chip.palette::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--c);
 }
 
 .ctx-chip.undefined {
@@ -2342,4 +2357,126 @@ select.ctx-input {
   padding: 4px 10px 2px;
   color: var(--on-surface-variant);
   font-size: 11px;
+}
+
+/* Theme menu: a swatch (background, outline, three colour dots) and the theme's name. */
+#theme-menu {
+  width: 340px;
+}
+
+#theme-menu [role="menuitem"] {
+  justify-content: flex-start;
+}
+
+#theme-menu [role="menuitem"].current {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+
+.theme-swatch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 52px;
+  height: 28px;
+  border: 1.5px solid;
+  border-radius: var(--r-sm);
+}
+
+.theme-swatch i {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid;
+  border-radius: 2px;
+}
+
+/* The source's own theme: a pencil badge on its swatch and a chip naming its base theme. */
+.theme-swatch {
+  position: relative;
+}
+
+.theme-badge {
+  position: absolute;
+  right: -6px;
+  bottom: -6px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.5px solid var(--surface);
+  border-radius: 50%;
+  background: var(--amber);
+  color: var(--surface);
+}
+
+.theme-badge .icon {
+  width: 9px;
+  height: 9px;
+}
+
+.theme-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.theme-chip {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 999px;
+  color: var(--on-surface-variant);
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+/* The built-in theme the own theme is based on. */
+#theme-menu [role="menuitem"].base .theme-swatch {
+  outline: 1.5px dashed var(--amber);
+  outline-offset: 2px;
+}
+
+.theme-group {
+  margin: 4px 0 2px;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.theme-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.theme-name {
+  font-weight: 600;
+}
+
+.theme-desc {
+  overflow: hidden;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-foot {
+  display: block;
+  margin-top: 4px;
+  padding: 6px 8px 2px;
+  border-top: 1px solid var(--outline-variant);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.menu-foot code {
+  font: 10.5px var(--font-mono);
 }

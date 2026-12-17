@@ -5,6 +5,7 @@
  */
 
 import { iconNames } from "../../src/icons.js";
+import { PALETTE_ROLES, THEMES, THEME_KEYS, THEME_KINDS } from "../../src/render/themes.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 
 export type CompletionKind = "keyword" | "node" | "flag" | "operator" | "id" | "attribute" | "value" | "type" | "template" | "class" | "field" | "snippet";
@@ -21,6 +22,8 @@ export interface Completion {
   doc?: string;
   /** Lucide icon to show as its preview. */
   icon?: string;
+  /** A colour to show as its preview (palette names). */
+  color?: string;
   /** More words it is found by (Lucide icon keywords). */
   keywords?: string[];
 }
@@ -400,6 +403,8 @@ type Block =
   | { type: "layout" }
   | { type: "table" }
   | { type: "titleblock" }
+  | { type: "theme" }
+  | { type: "palette" }
   | { type: "sizing" }
   | { type: "style"; target: string }
   | { type: "attrs"; target: string };
@@ -442,12 +447,14 @@ function blockFor(head: string, top: Block): Block {
   if (/^layout\b/.test(h)) return { type: "layout" };
   if (/^table\b/.test(h)) return { type: "table" };
   if (/^titleblock\b/.test(h)) return { type: "titleblock" };
+  if (/^theme\b/.test(h)) return { type: "theme" };
+  if (top.type === "theme" && /^palette$/.test(h)) return { type: "palette" };
+  if (top.type === "theme" && (m = /^([a-z]+)$/.exec(h))) return { type: "style", target: m[1]! };
   if (/^sizing\b/.test(h)) return { type: "sizing" };
   if ((m = /^template\s+([A-Za-z_]\w*)/.exec(h))) return { type: "template", name: m[1]! };
   if ((m = /^style\s+(\S+)/.exec(h))) return { type: "style", target: m[1]! };
   if ((m = /^([a-z]+)\s+([A-Za-z_]\w*)/.exec(h)) && KINDS[m[1]!]) return { type: "node", kind: m[1]!, id: m[2]! };
   if (/^partition\b/.test(h)) return { type: "attrs", target: "edge" };
-  void top;
   return { type: "attrs", target: "edge" };
 }
 
@@ -550,6 +557,7 @@ function statementStarters(s: Scan, block: Block): Completion[] {
   items.push({ label: "sizing", insert: "sizing { $0 }", kind: "snippet", detail: "cell size, gaps, column/row sizes, padding", doc: "sizing { cell 160x80  gap 60 40  columns 120 200  rows 60  padding 24 }" });
   if (block.type === "root") {
     items.push({ label: "template", insert: "template $0() {\n}", kind: "snippet", detail: "reusable node body with parameters", doc: 'template name(param, other = "default") {\n  layout { … }\n  agent a "{param}"\n}\nUse it in a node block: agent x { use name("value") }' });
+    items.push({ label: "theme", insert: "theme ", kind: "keyword", detail: "look of the diagram: a built-in theme or your own", doc: `theme dark\ntheme pastel { font-scale: 1.1; line-scale: 1.5 }\ntheme corp: dark { storage { fill: #3b2f00 } }\nBuilt in: ${THEMES.map((t) => t.name).join(", ")}` });
     items.push({ label: "titleblock", insert: "titleblock {\n  project: $0\n}", kind: "snippet", detail: "blueprint title block", doc: "titleblock {\n  project: …\n  description: …\n  creator: …; reviewer: …\n  date: …; version: …\n}" });
   }
   if (type === "fmc-er") items.push(kw("partition", "orthogonal partitioning of an entity set", "partition ", 'partition entity[.side]: part_a part_b "criterion"'));
@@ -596,10 +604,35 @@ function attrKeys(target: string, s: Scan): Completion[] {
   return items.sort((x, y) => specific(x.label) - specific(y.label));
 }
 
+/** The current theme's named colours (set by the editor after each render). */
+let palette: Record<string, string> = {};
+export function setPalette(p: Record<string, string>) {
+  palette = p;
+}
+
+/** The palette as colour values: roles first, each followed by its `-soft` tint. */
+function paletteItems(): Completion[] {
+  return Object.entries(palette).map(([name, c]) => {
+    const role = PALETTE_ROLES[name.replace(/-soft$/, "")];
+    const soft = name.endsWith("-soft");
+    return { label: name, insert: name, kind: "value" as const, color: c, detail: `${c} · ${soft ? "light tint, for fills" : role ?? "theme colour"}`, doc: "A colour of the theme's palette: it changes with the theme." };
+  });
+}
+
+/** Palette roles as classes (`.error`), unless the diagram defines a class of that name. */
+function roleClassItems(s: Scan): Completion[] {
+  return Object.entries(PALETTE_ROLES)
+    .filter(([r]) => !s.classes.has(r))
+    .map(([r, d]) => ({ label: `.${r}`, insert: `.${r}`, kind: "class" as const, detail: `palette: ${d}`, ...(palette[r] ? { color: palette[r] } : {}) }));
+}
+
+const COLOR_KEYS = new Set(["fill", "stroke", "color", "icon-color"]);
+
 function attrValues(key: string, s: Scan): Completion[] {
   const a = ATTRS[key];
   if (!a) return [];
-  const items: Completion[] = key === "icon" ? iconItems() : (a.values ?? []).map(([v, d]) => ({ label: v, insert: v, kind: "value" as const, detail: d || key }));
+  const items: Completion[] = key === "icon" ? iconItems() : (a.values ?? []).map(([v, d]) => ({ label: v, insert: v, kind: "value" as const, detail: d || key, ...(v.startsWith("#") ? { color: v } : {}) }));
+  if (COLOR_KEYS.has(key)) items.unshift(...paletteItems());
   if (a.ids) {
     for (const n of nodeIds(s)) {
       if (a.ids === "agent" && n.kind !== "agent") continue;
@@ -653,6 +686,15 @@ export function complete(text: string, pos: number): CompletionResult | null {
     if ((m = /^style\s+(\S+)/.exec(head))) target = m[1]!;
     else if ((m = /^([a-z]+)\s+(\w+)/.exec(head)) && KINDS[m[1]!]) target = m[1]!;
     else if (/^sizing\b/.test(head)) return sizingItems(c.slice(open + 1), before, lineStart, pos);
+    else if (/^theme\b/.test(head)) {
+      // `theme corp: dark { storage { fi|`: the kind's style attributes.
+      const inner = c.slice(open + 1);
+      const kind = /^theme\b[^{]*\{.*?\b([a-z]+)\s*$/.exec(head)?.[1];
+      if (!kind) return themeKeyItems(inner, wordFrom, at);
+      if (kind === "palette") return paletteKeyItems(inner, wordFrom, at);
+      target = kind;
+    } else if (top.type === "theme" && head === "palette") return paletteKeyItems(c.slice(open + 1), wordFrom, at);
+    else if (top.type === "theme" && /^[a-z]+$/.test(head)) target = head;
     else if (head === "" && top.type === "node") target = top.kind;
     return attrContext(c.slice(open + 1), target, s, before, lineStart, pos);
   }
@@ -677,6 +719,10 @@ export function complete(text: string, pos: number): CompletionResult | null {
       if (/frame:\s*\w*$/.test(c)) return at(wordFrom, [{ label: "on", insert: "on", kind: "value", detail: "border around the drawing" }, { label: "off", insert: "off", kind: "value", detail: "only the block" }], true);
       return null;
     }
+    case "theme":
+      return themeKeyItems(c, wordFrom, at);
+    case "palette":
+      return paletteKeyItems(c, wordFrom, at);
     case "sizing":
       return sizingItems(c, before, lineStart, pos);
     case "style":
@@ -734,9 +780,18 @@ export function complete(text: string, pos: number): CompletionResult | null {
     }
     const items: Completion[] = KINDS[first].flags.map((f) => ({ label: f, insert: f, kind: "flag" as const, detail: FLAGS[f]! }));
     for (const cls of s.classes) items.push({ label: `.${cls}`, insert: `.${cls}`, kind: "class", detail: "style class" });
+    items.push(...roleClassItems(s));
     items.push({ label: "{ }", insert: "{ $0 }", kind: "snippet", detail: "attributes, or a block with child nodes" });
     if (!/"/.test(trimmed)) items.unshift({ label: '"Label"', insert: '"$0"', kind: "snippet", detail: "label (default: the id)" });
     return optional(at(before.length - token.length, items, true));
+  }
+  if (first === "theme") {
+    // `theme corp: |`: the built-in theme an own theme starts from.
+    if ((nth === 2 && /:$/.test(tokens[1]!)) || (nth === 3 && tokens[2] === ":") || (nth === 1 && /:/.test(token))) {
+      return at(wordFrom, THEMES.map((t) => ({ label: t.name, insert: t.name, kind: "value" as const, detail: `start from ${t.name}: ${t.description}` })), true);
+    }
+    if (nth !== 1) return null;
+    return at(wordFrom, THEMES.map((t) => ({ label: t.name, insert: t.name, kind: "value" as const, detail: t.description, doc: `theme ${t.name}\ntheme ${t.name} { ${Object.keys(THEME_KEYS).slice(0, 2).join(": …; ")}: … }` })), true);
   }
   if (["template", "titleblock", "layout", "sizing", "table", "attribute", "diagram", "use"].includes(first)) return null;
 
@@ -762,6 +817,7 @@ export function complete(text: string, pos: number): CompletionResult | null {
     if (!/"/.test(tokens.slice(3).join(" "))) items.push({ label: '"label"', insert: '"$0"', kind: "snippet", detail: "edge label" });
     items.push({ label: "#name", insert: "#$0", kind: "snippet", detail: "name the edge (for align and style)" });
     for (const cls of s.classes) items.push({ label: `.${cls}`, insert: `.${cls}`, kind: "class", detail: "style class" });
+    items.push(...roleClassItems(s));
     items.push({ label: "{ }", insert: "{ $0 }", kind: "snippet", detail: "edge attributes (label, align, channel-at, …)" });
     return optional(at(before.length - token.length, items, true));
   }
@@ -770,6 +826,23 @@ export function complete(text: string, pos: number): CompletionResult | null {
 
 function optional(r: CompletionResult | null): CompletionResult | null {
   return r && { ...r, optional: true };
+}
+
+/** Inside `theme <name> { … }`: its keys while one is typed. */
+function themeKeyItems(c: string, wordFrom: number, at: (from: number, items: Completion[], eager?: boolean) => CompletionResult | null): CompletionResult | null {
+  if (/(background|fill|stroke|color|subnet-fill)\s*:\s*[\w-]*$/.test(c)) return at(wordFrom, paletteItems());
+  if (!/(^|[;{])\s*[\w-]*$/.test(c)) return null;
+  return at(wordFrom, [
+    ...Object.entries(THEME_KEYS).map(([k, d]) => ({ label: k, insert: `${k}: `, kind: "attribute" as const, detail: d })),
+    { label: "palette", insert: "palette { $0 }", kind: "snippet" as const, detail: "the theme's named colours", doc: "palette { primary: #1d4ed8; brand: #00a884 }\nUse them as colours (stroke: brand) and classes (.brand)." },
+    ...THEME_KINDS.map((k) => ({ label: k, insert: `${k} { $0 }`, kind: "snippet" as const, detail: `style of every ${k}`, doc: `${k} { fill: …; stroke-width: … }` })),
+  ]);
+}
+
+/** Inside a theme's `palette { … }`: the roles (with their current colour) while a name is typed. */
+function paletteKeyItems(c: string, wordFrom: number, at: (from: number, items: Completion[], eager?: boolean) => CompletionResult | null): CompletionResult | null {
+  if (!/(^|[;{])\s*[\w-]*$/.test(c)) return null;
+  return at(wordFrom, Object.entries(PALETTE_ROLES).map(([k, d]) => ({ label: k, insert: `${k}: `, kind: "attribute" as const, detail: d, ...(palette[k] ? { color: palette[k] } : {}), doc: `${k}: #… (its tint ${k}-soft is mixed from it, unless you set ${k}-soft too)` })));
 }
 
 function sizingItems(c: string, before: string, lineStart: number, pos: number): CompletionResult | null {

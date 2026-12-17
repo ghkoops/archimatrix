@@ -66,6 +66,19 @@
             </div>
           </div>
 
+          <div class="menu-wrap">
+            <button id="theme-menu-btn" class="btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="theme-menu" title="Look of the diagram: sets the theme line in the source">
+              <svg class="icon muted"><use href="#i-palette" /></svg>
+              <span id="theme-label">Theme</span>
+              <svg class="icon muted"><use href="#i-expand" /></svg>
+            </button>
+            <div role="menu" id="theme-menu" class="menu" hidden>
+              <span class="menu-heading">Theme</span>
+              <ul id="theme-list" role="group"></ul>
+              <span class="menu-foot">Fine-tune in the source: <code>theme dark { font-scale: 1.1 }</code>, or make your own: <code>theme corp: dark { storage { fill: #3b2f00 } }</code></span>
+            </div>
+          </div>
+
           <button id="format" class="btn" type="button" title="Pretty-print the source">
             <svg class="icon muted"><use href="#i-format" /></svg>
             <span>Format</span>

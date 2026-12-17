@@ -5,6 +5,8 @@ import { iconBox, isCircle, sequenceLayout, isSmall, layoutModel, type Box, type
 import { lucideIcon, iconSvg } from "./icons.js";
 import { routeEdges } from "./layout/route.js";
 import { applyAttrs, defaultTheme, resolveStyle, type Style, type Theme } from "./render/theme.js";
+import { themeOf } from "./render/themes.js";
+import { sketchSvg } from "./render/sketch.js";
 import { drawTitleBlock, measureTitleBlock, type TitleBlockLayout } from "./render/titleblock.js";
 import { ASCII_MEASURE, asciiArt } from "./render/ascii.js";
 import { estimateTextWidth } from "./render/text.js";
@@ -40,7 +42,17 @@ export interface ImageOptions {
   resolveImage?: (href: string) => string | null;
 }
 
-export type RenderOptions = LayoutOptions & SizeOptions & ImageOptions;
+export interface ThemeOptions {
+  /**
+   * A built-in theme by name (`dark`, `blueprint`, …; see `THEMES`), used instead of the one the
+   * source names with `theme <name>` or starts its own theme from (`theme corp: <name>`); the
+   * source's block (`theme x { … }`) still applies.
+   * An explicit `theme` object wins over both.
+   */
+  themeName?: string;
+}
+
+export type RenderOptions = LayoutOptions & SizeOptions & ImageOptions & ThemeOptions;
 
 /** Displayed size for a natural size `w`×`h`. */
 export function outputSize(w: number, h: number, o: SizeOptions = {}): { width: number; height: number } {
@@ -56,12 +68,20 @@ export interface CompileResult {
   model: Model | null;
   layout: LayoutResult | null;
   diagnostics: Diagnostic[];
+  /** The theme the diagram is drawn with (see `RenderOptions.themeName`). */
+  theme: Theme;
+}
+
+/** The theme for `model`: `options.theme`, else the named built-in theme plus the source's overrides. */
+function themeFor(model: Model, options: RenderOptions, diagnostics: Diagnostic[]): Theme {
+  if (options.theme) return options.theme;
+  return themeOf(model.theme, diagnostics, options.themeName);
 }
 
 /** Parse, validate and lay out a diagram. Never throws on invalid input. */
 export function compile(source: string, options: RenderOptions = {}): CompileResult {
   const { ast, diagnostics } = parse(source);
-  if (!ast) return { model: null, layout: null, diagnostics };
+  if (!ast) return { model: null, layout: null, diagnostics, theme: options.theme ?? defaultTheme };
 
   const { model, diagnostics: modelDiags } = buildModel(ast);
   diagnostics.push(...modelDiags);
@@ -71,13 +91,13 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
     diagnostics.push(
       error(`Unknown diagram type "${model.type}". Supported: ${diagramTypeNames().join(", ")}`, ast.loc),
     );
-    return { model, layout: null, diagnostics };
+    return { model, layout: null, diagnostics, theme: options.theme ?? defaultTheme };
   }
   diagnostics.push(...type.validate(model));
   diagnostics.push(...checkPositionAttrs(model));
 
+  const theme = themeFor(model, options, diagnostics);
   // Report unknown style attributes once.
-  const theme = options.theme ?? defaultTheme;
   // Rules for edges only (`style edge`, `style <edge name>`, a class only edges use) are checked as edge attributes.
   const edgeNames = new Set(model.edges.flatMap((e) => (e.id === null ? [] : [e.id])));
   const edgeClasses = new Set(model.edges.flatMap((e) => e.classes));
@@ -91,17 +111,17 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
   for (const nd of model.nodes.values()) applyAttrs(theme.styles.agent, nd.attrs, diagnostics, "node");
   for (const e of model.edges) applyAttrs(theme.styles.edge, e.attrs, diagnostics, "edge");
 
-  const layout = layoutModel(model, options, diagnostics);
+  const layout = layoutModel(model, { ...options, theme }, diagnostics);
   diagnostics.push(...checkIcons(model, layout));
   diagnostics.sort((a, b) => (a.range?.start.offset ?? Infinity) - (b.range?.start.offset ?? Infinity));
-  return { model, layout, diagnostics };
+  return { model, layout, diagnostics, theme };
 }
 
 /** Render to SVG. Returns diagnostics instead of throwing; `svg` is null on errors. */
-export function render(source: string, options: RenderOptions = {}): { svg: string | null; diagnostics: Diagnostic[] } {
-  const { model, layout, diagnostics } = compile(source, options);
-  if (!model || !layout || hasErrors(diagnostics)) return { svg: null, diagnostics };
-  return { svg: toSvg(model, layout, options), diagnostics };
+export function render(source: string, options: RenderOptions = {}): { svg: string | null; diagnostics: Diagnostic[]; theme: Theme } {
+  const { model, layout, diagnostics, theme } = compile(source, options);
+  if (!model || !layout || hasErrors(diagnostics)) return { svg: null, diagnostics, theme };
+  return { svg: toSvg(model, layout, { ...options, theme }), diagnostics, theme };
 }
 
 /**
@@ -109,10 +129,10 @@ export function render(source: string, options: RenderOptions = {}): { svg: stri
  * same as for SVG, with text measured in characters. `text` is null on errors.
  */
 export function renderAscii(source: string, options: Omit<RenderOptions, "measureText"> = {}): { text: string | null; diagnostics: Diagnostic[] } {
-  const { model, layout, diagnostics } = compile(source, { ...options, measureText: ASCII_MEASURE });
+  const { model, layout, diagnostics, theme } = compile(source, { ...options, measureText: ASCII_MEASURE });
   if (!model || !layout || hasErrors(diagnostics)) return { text: null, diagnostics };
   const routes = routeEdges(model, layout.boxes, layout.lanes, layout.headers, layout.shapes, layout.radii, layout.symbols);
-  return { text: asciiArt(model, layout, routes, options.theme ?? defaultTheme), diagnostics };
+  return { text: asciiArt(model, layout, routes, theme), diagnostics };
 }
 
 /** Render to SVG or throw an `AmError` carrying all diagnostics. */
@@ -263,7 +283,7 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
   return (
     `<svg xmlns="http://www.w3.org/2000/svg"${attrs({ ...outputSize(w, h, options), viewBox: `${x0} ${y0} ${w} ${h}` })}>\n` +
     title +
-    body.join("\n") +
+    sketchSvg(body.join("\n"), theme.roughness ?? 0) +
     `\n</svg>\n`
   );
 }
@@ -272,6 +292,7 @@ export { parse, buildModel, layoutModel, routeEdges, registerDiagramType, AmErro
 export { formatDiagnostics, hasErrors } from "./diagnostics.js";
 export { format } from "./format.js";
 export { defaultTheme } from "./render/theme.js";
+export { THEMES, THEME_KEYS, THEME_KINDS, PALETTE_ROLES, buildTheme, themeOf, preset as themePreset } from "./render/themes.js";
 export { estimateTextWidth } from "./render/text.js";
 export type { Diagnostic } from "./diagnostics.js";
 export type { Theme, Style } from "./render/theme.js";

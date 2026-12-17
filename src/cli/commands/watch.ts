@@ -28,6 +28,7 @@ export default class Watch extends Command {
     width: Render.flags.width,
     height: Render.flags.height,
     scale: Render.flags.scale,
+    theme: Render.flags.theme,
   };
 
   async run(): Promise<void> {
@@ -43,6 +44,7 @@ export default class Watch extends Command {
         ...pass("width", flags.width),
         ...pass("height", flags.height),
         ...pass("scale", flags.scale),
+        ...pass("theme", flags.theme),
       ],
       this.config,
     );

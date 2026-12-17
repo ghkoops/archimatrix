@@ -1,6 +1,6 @@
 import { watch, writeFileSync } from "node:fs";
 import { Args, Command, Flags } from "@oclif/core";
-import { format, render, renderAscii } from "../../index.js";
+import { THEMES, format, render, renderAscii } from "../../index.js";
 import { svgToPng } from "../../png.js";
 import { displayName, imageResolver, readSource, report } from "../io.js";
 
@@ -20,6 +20,7 @@ export default class Render extends Command {
     "<%= config.bin %> <%= command.id %> diagram.am -t png --scale 2 > diagram.png",
     "<%= config.bin %> <%= command.id %> diagram.am -o diagram.svg -o diagram.png --watch",
     "<%= config.bin %> <%= command.id %> diagram.am -t txt",
+    "<%= config.bin %> <%= command.id %> diagram.am -o diagram.png --theme dark",
   ];
 
   static override args = {
@@ -41,6 +42,10 @@ export default class Render extends Command {
     width: Flags.integer({ description: "Output width in px (height follows; with --height the diagram fits inside).", min: 1 }),
     height: Flags.integer({ description: "Output height in px (width follows; with --width the diagram fits inside).", min: 1 }),
     scale: Flags.string({ description: "Multiply the natural size, e.g. 2 for a sharper PNG (ignored with --width/--height)." }),
+    theme: Flags.string({
+      description: `Draw with this built-in theme instead of the one the diagram names (\`theme <name>\`) or starts its own theme from (\`theme corp: <name>\`): ${THEMES.map((t) => t.name).join(", ")}.`,
+      options: THEMES.map((t) => t.name),
+    }),
     watch: Flags.boolean({
       char: "w",
       description: "Re-render whenever the input file changes.",
@@ -66,7 +71,7 @@ export default class Render extends Command {
     const outputs = (flags.output?.length ? flags.output : [null]).map((file) => ({ file, type: typeOf(file) }));
     const scale = flags.scale === undefined ? undefined : Number(flags.scale);
     if (scale !== undefined && !(scale > 0)) this.error(`--scale must be a positive number, got "${flags.scale}"`, { exit: 2 });
-    const size = { width: flags.width, height: flags.height, scale };
+    const size = { width: flags.width, height: flags.height, scale, themeName: flags.theme };
 
     let last: string | undefined;
     const once = (): boolean => {
@@ -105,7 +110,7 @@ export default class Render extends Command {
       for (const { file, type } of outputs) {
         const out =
           type === "png" ? (png ??= svgToPng(svg)) :
-          type === "txt" ? (txt ??= renderAscii(source).text ?? "") :
+          type === "txt" ? (txt ??= renderAscii(source, { themeName: flags.theme }).text ?? "") :
           svg;
         if (!file) {
           process.stdout.write(out);
