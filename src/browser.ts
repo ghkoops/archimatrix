@@ -10,7 +10,11 @@
  *     …
  *   </pre>
  *
- * Global `archimatrix`: initialize(), run(), render(), renderSvg(), renderAscii(), format().
+ * Each diagram gets controls (all on by default): drag to pan, zoom in / out / reset (also
+ * Ctrl or ⌘ + wheel, and pinch), and a link that opens its source in the live editor.
+ *
+ * Global `archimatrix`: initialize(), run(), render(), renderSvg(), renderAscii(), format(),
+ * editorLink().
  * The ES module build exports the same names.
  */
 import { format, formatDiagnostics, render, renderAscii, renderSvg, type Diagnostic, type RenderOptions } from "./index.js";
@@ -26,7 +30,18 @@ export interface BrowserConfig {
   showErrors: boolean;
   /** Passed to the renderer: theme, width, height, scale, measureText. */
   renderOptions: RenderOptions;
+  /** Drag the diagram to move it (default true). */
+  pan: boolean;
+  /** Zoom buttons (in, out, reset), Ctrl or ⌘ + wheel, and pinch (default true). */
+  zoom: boolean;
+  /** A button that opens the diagram's source in the live editor (default true). */
+  editorLink: boolean;
+  /** The live editor the link opens; the source goes in the URL's hash (default: the hosted editor). */
+  editorUrl: string;
 }
+
+/** The hosted live editor. */
+export const EDITOR_URL = "https://ghkoops.github.io/archimatrix/";
 
 const DEFAULT_SELECTOR = ".archimatrix, pre > code.language-archimatrix, pre > code.language-am";
 
@@ -36,6 +51,10 @@ const config: BrowserConfig = {
   responsive: true,
   showErrors: true,
   renderOptions: {},
+  pan: true,
+  zoom: true,
+  editorLink: true,
+  editorUrl: EDITOR_URL,
 };
 
 /** Change the configuration. Call it before the page has loaded to turn off `startOnLoad`. */
@@ -81,13 +100,12 @@ export function run(options: RunOptions = {}): RunResult {
     if (svg) {
       host.innerHTML = svg;
       host.classList.remove("archimatrix-error");
-      if (config.responsive) {
-        const el = host.querySelector("svg");
-        if (el) {
-          el.style.maxWidth = "100%";
-          el.style.height = "auto";
-        }
+      const el = host.querySelector("svg");
+      if (config.responsive && el) {
+        el.style.maxWidth = "100%";
+        el.style.height = "auto";
       }
+      if (el) addControls(el, source);
       result.rendered++;
     } else {
       const errors = diagnostics.filter((d) => d.severity === "error");
@@ -99,6 +117,12 @@ export function run(options: RunOptions = {}): RunResult {
         pre.style.cssText = "color:#cf222e;white-space:pre-wrap;font:12px/1.4 Menlo,Consolas,monospace;margin:0";
         pre.textContent = text;
         host.replaceChildren(pre);
+        // A broken diagram can still be fixed in the editor.
+        if (config.editorLink) {
+          const bar = toolbar(host);
+          bar.style.opacity = "1";
+          bar.append(editorButton(source));
+        }
       }
       result.failed.push({ element: host, diagnostics: errors });
       options.onError?.(host, errors);
@@ -112,6 +136,201 @@ export function renderTo(element: Element, source: string): Diagnostic[] {
   element.removeAttribute("data-processed");
   element.setAttribute("data-source", source);
   return run({ nodes: [element] }).failed[0]?.diagnostics ?? [];
+}
+
+/**
+ * The live editor's URL with `source` in its hash: `#source=` deflate-compressed base64url
+ * (`#text=` plain base64url where the browser has no CompressionStream).
+ */
+export async function editorLink(source: string, editorUrl: string = config.editorUrl): Promise<string> {
+  const base = editorUrl.replace(/#.*$/, "");
+  const bytes = new TextEncoder().encode(source);
+  if (typeof CompressionStream === "function") {
+    try {
+      const packed = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate-raw"))).arrayBuffer();
+      return `${base}#source=${base64url(new Uint8Array(packed))}`;
+    } catch {
+      // No deflate-raw support: plain text below.
+    }
+  }
+  return `${base}#text=${base64url(bytes)}`;
+}
+
+function base64url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const ICONS = {
+  in: '<path d="M8 3v10M3 8h10"/>',
+  out: '<path d="M3 8h10"/>',
+  reset: '<path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/>',
+  editor: '<path d="M9 3h4v4M13 3 7 9M11 9.5V13H3V5h3.5"/>',
+};
+
+const CSS = `
+.archimatrix-host{position:relative}
+.archimatrix-frame{position:relative;width:fit-content;max-width:100%}
+.archimatrix-viewport{overflow:hidden;cursor:grab;outline:none}
+.archimatrix-viewport.archimatrix-panning{cursor:grabbing}
+.archimatrix-viewport.archimatrix-nopan{cursor:auto}
+.archimatrix-viewport>svg{display:block;transform-origin:0 0}
+.archimatrix-toolbar{position:absolute;top:6px;right:6px;display:flex;gap:2px;padding:2px;border-radius:6px;background:rgba(255,255,255,.92);box-shadow:0 1px 3px rgba(0,0,0,.25);opacity:0;transition:opacity .15s}
+.archimatrix-host:hover>.archimatrix-toolbar,.archimatrix-frame:hover>.archimatrix-toolbar,.archimatrix-toolbar:focus-within{opacity:1}
+@media (hover:none){.archimatrix-toolbar{opacity:1}}
+.archimatrix-toolbar button,.archimatrix-toolbar a{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:4px;background:none;color:#1f2328;cursor:pointer}
+.archimatrix-toolbar button:hover,.archimatrix-toolbar a:hover{background:rgba(0,0,0,.08)}
+.archimatrix-toolbar button:focus-visible,.archimatrix-toolbar a:focus-visible{outline:2px solid #0969da;outline-offset:-2px}
+.archimatrix-toolbar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+`;
+
+function injectStyle() {
+  if (document.getElementById("archimatrix-style")) return;
+  const style = document.createElement("style");
+  style.id = "archimatrix-style";
+  style.textContent = CSS;
+  document.head.append(style);
+}
+
+/** A toolbar in the top right corner of `host` (positioned). */
+function toolbar(host: Element): HTMLElement {
+  injectStyle();
+  if (!host.classList.contains("archimatrix-frame")) host.classList.add("archimatrix-host");
+  const bar = document.createElement("div");
+  bar.className = "archimatrix-toolbar";
+  host.append(bar);
+  return bar;
+}
+
+function button(icon: keyof typeof ICONS, label: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[icon]}</svg>`;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function editorButton(source: string): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.href = config.editorUrl;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.title = "Open in the live editor";
+  a.setAttribute("aria-label", "Open in the live editor");
+  a.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS.editor}</svg>`;
+  // The link is ready a moment later (compression is asynchronous); until then it opens the editor.
+  void editorLink(source).then((url) => (a.href = url), () => {});
+  return a;
+}
+
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 8;
+
+/** Pan, zoom and the editor link around a rendered diagram. */
+function addControls(svg: SVGSVGElement, source: string) {
+  if (!config.pan && !config.zoom && !config.editorLink) return;
+  injectStyle();
+  // The frame is as wide as the diagram, so the toolbar sits at the diagram's corner.
+  const frame = document.createElement("div");
+  frame.className = "archimatrix-frame";
+  const view = document.createElement("div");
+  view.className = "archimatrix-viewport";
+  svg.replaceWith(frame);
+  frame.append(view);
+  view.append(svg);
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  const apply = () => {
+    svg.style.transform = scale === 1 && !x && !y ? "" : `translate(${x}px, ${y}px) scale(${scale})`;
+    // Touch: the page scrolls until the diagram is zoomed or moved, then gestures move the diagram.
+    view.style.touchAction = config.pan && svg.style.transform ? "none" : "";
+  };
+  /** Zoom by `factor` keeping the point (px, py) of the viewport in place. */
+  const zoomAt = (factor: number, px: number, py: number) => {
+    const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale * factor));
+    x = px - ((px - x) * next) / scale;
+    y = py - ((py - y) * next) / scale;
+    scale = next;
+    apply();
+  };
+  const zoomCenter = (factor: number) => zoomAt(factor, view.clientWidth / 2, view.clientHeight / 2);
+  const reset = () => {
+    scale = 1;
+    x = y = 0;
+    apply();
+  };
+
+  if (config.zoom) {
+    view.addEventListener(
+      "wheel",
+      (e) => {
+        // Plain wheel scrolls the page; Ctrl / ⌘ + wheel (and trackpad pinch) zooms.
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const r = view.getBoundingClientRect();
+        zoomAt(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.002)), e.clientX - r.left, e.clientY - r.top);
+      },
+      { passive: false },
+    );
+  }
+
+  if (config.pan || config.zoom) {
+    // Pointers on the diagram: one drags it, two pinch-zoom it.
+    const pointers = new Map<number, { x: number; y: number }>();
+    let pinch = 0;
+    view.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      view.setPointerCapture(e.pointerId);
+      if (pointers.size === 2) pinch = distance();
+      if (config.pan) view.classList.add("archimatrix-panning");
+    });
+    const distance = () => {
+      const [a, b] = [...pointers.values()];
+      return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+    };
+    view.addEventListener("pointermove", (e) => {
+      const last = pointers.get(e.pointerId);
+      if (!last) return;
+      const dx = e.clientX - last.x;
+      const dy = e.clientY - last.y;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2 && config.zoom) {
+        const d = distance();
+        const [a, b] = [...pointers.values()];
+        const r = view.getBoundingClientRect();
+        if (pinch && d) zoomAt(d / pinch, (a!.x + b!.x) / 2 - r.left, (a!.y + b!.y) / 2 - r.top);
+        pinch = d;
+      } else if (pointers.size === 1 && config.pan && (dx || dy)) {
+        // Touch at the start size scrolls the page (touch-action), so only mouse and pen move it then.
+        if (e.pointerType === "touch" && !svg.style.transform) return;
+        x += dx;
+        y += dy;
+        apply();
+      }
+    });
+    const up = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      pinch = 0;
+      if (!pointers.size) view.classList.remove("archimatrix-panning");
+    };
+    view.addEventListener("pointerup", up);
+    view.addEventListener("pointercancel", up);
+    if (config.zoom) view.addEventListener("dblclick", reset);
+  }
+  if (!config.pan) view.classList.add("archimatrix-nopan");
+
+  const bar = toolbar(frame);
+  if (config.zoom) {
+    bar.append(button("in", "Zoom in", () => zoomCenter(1.25)), button("out", "Zoom out", () => zoomCenter(0.8)), button("reset", "Reset zoom", reset));
+  } else if (config.pan) {
+    bar.append(button("reset", "Reset position", reset));
+  }
+  if (config.editorLink) bar.append(editorButton(source));
 }
 
 function replaceWithDiv(pre: Element): Element {

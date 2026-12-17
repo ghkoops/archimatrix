@@ -209,6 +209,14 @@ Include the self-contained browser bundle (about 130 KB, no dependencies) from a
 
 `npm run build` creates it too. Include the script, and every `.archimatrix` element and every Markdown code block `<pre><code class="language-archimatrix">` (or `language-am`) is replaced by its diagram when the page has loaded. Indentation from the HTML is removed. Errors appear in place of the diagram (and in the console); warnings go to the console.
 
+Each diagram gets a small toolbar in its top right corner (shown on hover):
+
+- **Pan:** drag the diagram (on touch screens once it is zoomed).
+- **Zoom:** zoom in, zoom out and reset buttons; also Ctrl / ⌘ + mouse wheel, trackpad pinch, and double-click to reset.
+- **Open in the live editor:** opens the diagram's source in the [live editor](https://ghkoops.github.io/archimatrix/), in a new tab. A diagram with errors keeps this button, so it can be fixed there.
+
+All are on by default; turn them off or point the link to your own editor with `initialize` (below).
+
 ```html
 <script src="https://cdn.jsdelivr.net/npm/archimatrix/dist/browser/archimatrix.min.js"></script>
 
@@ -233,6 +241,10 @@ archimatrix.initialize({
   responsive: true, // SVGs at most as wide as their container
   showErrors: true, // error text in place of a broken diagram
   renderOptions: {}, // theme, width, height, scale, measureText
+  pan: true, // drag to move the diagram
+  zoom: true, // zoom buttons, Ctrl/⌘ + wheel, pinch
+  editorLink: true, // "Open in the live editor" button
+  editorUrl: "https://ghkoops.github.io/archimatrix/", // e.g. your own hosted editor
 });
 archimatrix.run(); // render (new) matching elements now
 archimatrix.run({
@@ -244,8 +256,11 @@ archimatrix.render(source); // { svg, diagnostics }, no DOM
 archimatrix.renderSvg(source); // SVG string or throws
 archimatrix.renderAscii(source);
 archimatrix.format(source);
+await archimatrix.editorLink(source); // the editor URL with the source in its hash
 archimatrix.version;
 ```
+
+The editor link carries the source in the URL's hash (`#source=`: deflate-compressed, base64url; `#text=`: plain base64url in browsers without `CompressionStream`), so it never reaches a server. The editor replaces its text with it as one undoable step (Ctrl / ⌘ + Z brings the previous text back).
 
 Rendered elements get `data-processed="true"` (skipped by later `run()` calls) and keep their source in `data-source`. A `<pre>` is replaced by a `<div>` with the same attributes. With a bundler, `import { run, renderTo } from "archimatrix/browser"` (it also renders on load unless `initialize({ startOnLoad: false })` is called first).
 

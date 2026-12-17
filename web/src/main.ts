@@ -3743,6 +3743,33 @@ async function start() {
   const hash = location.hash.slice(1);
   if (hash === "ascii") showTab("ascii");
   if (hash === "spec") setDrawer(true);
+  await openLinkedSource();
+}
+
+/**
+ * A diagram opened from a web page ("Open in the live editor" of the browser bundle): its source
+ * comes in the hash, `#source=` (deflate-raw, base64url) or `#text=` (base64url). It replaces the
+ * editor's text as one undoable step (Ctrl+Z brings the previous text back); the hash is removed
+ * so a reload keeps the edits.
+ */
+async function openLinkedSource() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const packed = params.get("source");
+  const plain = params.get("text");
+  if (packed === null && plain === null) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+  try {
+    const text =
+      packed !== null
+        ? await new Response(new Blob([bytes(packed)]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text()
+        : new TextDecoder().decode(bytes(plain!));
+    if (text === source.value) return;
+    setSource(text, true);
+    toast(`Opened the diagram from the link · ${isMac ? "⌘Z" : "Ctrl+Z"} brings your previous text back`);
+  } catch {
+    toast("The link's diagram could not be read", "error");
+  }
 }
 
 start().catch((e) => showFailure(String(e)));

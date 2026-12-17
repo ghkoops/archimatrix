@@ -43,6 +43,7 @@ export const PALETTE_ROLES: Record<string, string> = {
   warning: "warning, degraded, needs attention",
   error: "error, failure, critical",
   muted: "de-emphasised: optional, external, legacy",
+  transient: "changes at run time: parts created, removed or reconnected (structure variance)",
 };
 
 type Role = keyof typeof PALETTE_ROLES;
@@ -61,32 +62,41 @@ const HAND = "Virgil, Kalam, Patrick Hand, Noteworthy, Segoe Print, Bradley Hand
 const PRESETS: Record<string, Preset> = {
   default: {
     description: "Black lines on white, Helvetica (the FMC reference sheets)",
-    // Roles from one blue-grey shade scale (100 #EFF4F6 … 1000 #0F171A); accent and the status
-    // colours stay distinct hues so they read as such.
+    // Every role from one blue-grey shade scale (100 #eff4f6 … 1000 #0f171a): roles differ in
+    // outline and fill strength, not in hue. Structure variance (transient) is black on grey.
     palette: {
       primary: "#538493", // shade-600
       "primary-soft": "#cddee3", // complementary-1
       secondary: "#2e4952", // shade-800
       "secondary-soft": "#eff4f6", // shade-100
       tertiary: "#8db3bf", // shade-400
+      "tertiary-soft": "#cedee3", // shade-200
+      accent: "#1c2c31", // shade-900
+      "accent-soft": "#adc9d1", // shade-300
       info: "#406772", // shade-700
-      muted: "#6c9dac", // shade-500
-      accent: "#c2410c",
-      success: "#15803d",
-      warning: "#b45309",
-      error: "#b91c1c",
+      "info-soft": "#eff4f6", // shade-100
+      success: "#6c9dac", // shade-500
+      "success-soft": "#cedee3", // shade-200
+      warning: "#2e4952", // shade-800
+      "warning-soft": "#adc9d1", // shade-300
+      error: "#0f171a", // shade-1000
+      "error-soft": "#8db3bf", // shade-400
+      muted: "#8db3bf", // shade-400
+      "muted-soft": "#eff4f6", // shade-100
+      transient: "#000000", // structure variance: black outline on a grey fill
+      "transient-soft": "#c0c0c0",
     },
   },
   print: {
     description: "Pure black on white with heavier lines and a serif font, for paper",
-    palette: { primary: "#1e3a8a", secondary: "#4c1d95", tertiary: "#134e4a", accent: "#7c2d12", info: "#0c4a6e", success: "#14532d", warning: "#78350f", error: "#7f1d1d", muted: "#737373" },
+    palette: { primary: "#1e3a8a", secondary: "#4c1d95", tertiary: "#134e4a", accent: "#7c2d12", info: "#0c4a6e", success: "#14532d", warning: "#78350f", error: "#7f1d1d", muted: "#737373", transient: "#a3a3a3" },
     all: { stroke: "#000000", color: "#000000", fontFamily: SERIF },
     subnetFill: "#f0f0f0",
     lineScale: 1.25,
   },
   mono: {
     description: "Greys and a monospace font, like a technical drawing",
-    palette: { primary: "#1a1a1a", secondary: "#404040", tertiary: "#5c5c5c", accent: "#000000", info: "#4a4a4a", success: "#333333", warning: "#6b6b6b", error: "#0d0d0d", muted: "#9a9a9a" },
+    palette: { primary: "#1a1a1a", secondary: "#404040", tertiary: "#5c5c5c", accent: "#000000", info: "#4a4a4a", success: "#333333", warning: "#6b6b6b", error: "#0d0d0d", muted: "#9a9a9a", transient: "#c0c0c0" },
     background: "#ffffff",
     subnetFill: "#ececec",
     nodes: { fill: "#f6f6f6" },
@@ -96,7 +106,7 @@ const PRESETS: Record<string, Preset> = {
   },
   pastel: {
     description: "Soft colours per element kind, Inter",
-    palette: { primary: "#2563eb", secondary: "#7c3aed", tertiary: "#0d9488", accent: "#db2777", info: "#0284c7", success: "#16a34a", warning: "#d97706", error: "#dc2626", muted: "#64748b" },
+    palette: { primary: "#2563eb", secondary: "#7c3aed", tertiary: "#0d9488", accent: "#db2777", info: "#0284c7", success: "#16a34a", warning: "#d97706", error: "#dc2626", muted: "#64748b", transient: "#c4c4cc" },
     subnetFill: "#eef2f7",
     all: { fontFamily: INTER, color: "#1e293b", stroke: "#334155" },
     kinds: {
@@ -115,7 +125,7 @@ const PRESETS: Record<string, Preset> = {
   },
   blueprint: {
     description: "White lines on blueprint blue, monospace",
-    palette: { primary: "#ffffff", secondary: "#bfdbfe", tertiary: "#99f6e4", accent: "#fde047", info: "#7dd3fc", success: "#86efac", warning: "#fcd34d", error: "#fca5a5", muted: "#8fb3d9" },
+    palette: { primary: "#ffffff", secondary: "#bfdbfe", tertiary: "#99f6e4", accent: "#fde047", info: "#7dd3fc", success: "#86efac", warning: "#fcd34d", error: "#fca5a5", muted: "#8fb3d9", transient: "#c0cad8" },
     softMix: 0.14,
     background: "#1d3b5e",
     subnetFill: "#25496f",
@@ -126,7 +136,7 @@ const PRESETS: Record<string, Preset> = {
   },
   dark: {
     description: "Light lines on a dark background",
-    palette: { primary: "#58a6ff", secondary: "#bc8cff", tertiary: "#39c5cf", accent: "#f78166", info: "#79c0ff", success: "#3fb950", warning: "#d29922", error: "#f85149", muted: "#8b949e" },
+    palette: { primary: "#58a6ff", secondary: "#bc8cff", tertiary: "#39c5cf", accent: "#f78166", info: "#79c0ff", success: "#3fb950", warning: "#d29922", error: "#f85149", muted: "#8b949e", transient: "#6e7681" },
     background: "#0d1117",
     subnetFill: "#1c2330",
     nodes: { fill: "#161b22" },
@@ -135,7 +145,7 @@ const PRESETS: Record<string, Preset> = {
   },
   sketch: {
     description: "Hand-drawn: wobbly pen lines, warm paper and a handwriting font",
-    palette: { primary: "#2f5d8a", secondary: "#7a4e8c", tertiary: "#3d7a6b", accent: "#c8553d", info: "#3b7ea1", success: "#5a8a3a", warning: "#c98a1b", error: "#b23a2e", muted: "#8a7a66" },
+    palette: { primary: "#2f5d8a", secondary: "#7a4e8c", tertiary: "#3d7a6b", accent: "#c8553d", info: "#3b7ea1", success: "#5a8a3a", warning: "#c98a1b", error: "#b23a2e", muted: "#8a7a66", transient: "#b8ae9c" },
     softMix: 0.17,
     background: "#fbf7ee",
     subnetFill: "#f1e9d8",
@@ -147,7 +157,7 @@ const PRESETS: Record<string, Preset> = {
   },
   bold: {
     description: "Thick lines and larger text, for slides",
-    palette: { primary: "#2563eb", secondary: "#9333ea", tertiary: "#0891b2", accent: "#ea580c", info: "#0284c7", success: "#16a34a", warning: "#f59e0b", error: "#dc2626", muted: "#6b7280" },
+    palette: { primary: "#2563eb", secondary: "#9333ea", tertiary: "#0891b2", accent: "#ea580c", info: "#0284c7", success: "#16a34a", warning: "#f59e0b", error: "#dc2626", muted: "#6b7280", transient: "#b0b0b0" },
     all: { fontFamily: SANS },
     lineScale: 1.6,
     fontScale: 1.15,

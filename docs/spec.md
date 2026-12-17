@@ -740,8 +740,10 @@ style .legacy { stroke: muted; color: muted }
 | `warning` | warning, degraded, needs attention |
 | `error` | error, failure, critical |
 | `muted` | de-emphasised: optional, external, legacy |
+| `transient` | changes at run time: parts created, removed or reconnected (structure variance, e.g. with `variant`; default theme: black outline on a #c0c0c0 fill) |
 
 - Each role also has a `-soft` tint (`primary-soft`) for fills: the role mixed into the background, light on light themes and dark on dark ones, so the label stays readable.
+- `examples/palette.am` shows every role (Examples menu in the editor).
 - A palette name as a class (`.error`) gives a node the soft fill and the colour as outline and icon colour (`.muted` greys the text too), and an arc the colour as its line. A class the diagram defines itself (`style .error { … }`) replaces this.
 - An own theme sets or adds colours in a `palette` block; added names work the same way (`stroke: brand`, `.brand`). A tint is mixed for every colour that has no `-soft` of its own:
 

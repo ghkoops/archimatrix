@@ -1,0 +1,46 @@
+diagram fmc-block "Colour Palette"
+
+// Reference for the theme's colour palette. Every theme defines the same roles in its own
+// colours: switch the theme (theme menu, or a "theme dark" line) to see them change.
+// Reference: docs/spec.md, "Palette".
+//
+// Three ways to use a palette colour:
+//   .error                            as a class: soft fill, coloured outline and icon
+//   { stroke: accent; fill: accent-soft }    as a colour, wherever a colour goes
+//   style .legacy { stroke: muted }   in your own style rules
+// Each role has a light tint for fills: <role>-soft (primary-soft, error-soft, …).
+
+layout {
+  primary  .  secondary  .  tertiary  .  accent
+  info     .  success    .  warning   .  error
+  muted    .  transient  .  plain     .  inline
+}
+
+// ---------------------------------------------------------------- structure
+agent   primary   "primary\nthe key elements"         .primary
+agent   secondary "secondary\nsupporting elements"    .secondary
+agent   tertiary  "tertiary\na further group"         .tertiary
+agent   accent    "accent\nhighlights, the path"      .accent
+
+// ---------------------------------------------------------------- status
+storage info      "info\nneutral notes"               .info
+storage success   "success\nhealthy, done"            .success
+storage warning   "warning\nneeds attention"          .warning
+storage error     "error\nfailure, critical"          .error
+
+// ---------------------------------------------------------------- the rest
+agent   muted     "muted\noptional, external, legacy" .muted
+agent   transient "transient\nchanges at run time"    variant .transient
+agent   plain     "no palette\ntheme default"
+agent   inline    "inline colours\nstroke: accent; fill: info-soft" { stroke: accent; fill: info-soft }
+
+// ---------------------------------------------------------------- arcs
+// On an arc (channel or access), the class colours the line.
+primary   -o- secondary .primary
+secondary -o- tertiary  .secondary
+tertiary  -o- accent    .accent
+primary   ->  info      .info
+secondary ->  success   .success
+tertiary  ->  warning   .warning
+accent    ->  error     .error
+muted     -o- transient .transient

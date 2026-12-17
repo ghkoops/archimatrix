@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dedent, render, version } from "../src/browser.js";
+import { EDITOR_URL, dedent, editorLink, render, version } from "../src/browser.js";
 
 describe("browser bundle entry", () => {
   it("removes HTML indentation and blank edge lines", () => {
@@ -9,5 +9,29 @@ describe("browser bundle entry", () => {
   it("re-exports the renderer and has a version", () => {
     expect(render(dedent("\n  diagram fmc-block\n  agent a\n")).svg).toContain("<svg");
     expect(typeof version).toBe("string");
+  });
+});
+
+describe("editor link", () => {
+  const decode = async (url: string) => {
+    const hash = new URLSearchParams(new URL(url).hash.slice(1));
+    const bytes = (b64: string) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const packed = hash.get("source");
+    if (packed) return new Response(new Blob([bytes(packed)]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).text();
+    return new TextDecoder().decode(bytes(hash.get("text")!));
+  };
+
+  it("opens the hosted editor with the compressed source in the hash", async () => {
+    const source = 'diagram fmc-block "Ünïcode → ok"\nagent a "A/B+C"\n';
+    const url = await editorLink(source);
+    expect(url.startsWith(`${EDITOR_URL}#source=`)).toBe(true);
+    expect(url).not.toMatch(/#source=.*[+/=]/);
+    expect(await decode(url)).toBe(source);
+  });
+
+  it("uses another editor URL, replacing its hash", async () => {
+    const url = await editorLink("diagram fmc-block\n", "http://localhost:8181/#spec");
+    expect(url.startsWith("http://localhost:8181/#source=")).toBe(true);
+    expect(await decode(url)).toBe("diagram fmc-block\n");
   });
 });
