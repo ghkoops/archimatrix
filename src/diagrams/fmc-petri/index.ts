@@ -70,11 +70,6 @@ export const fmcPetri: DiagramType = {
     }
 
     const kindOf = (id: string) => model.nodes.get(id);
-    const ancestors = (node: ModelNode) => {
-      const list: ModelNode[] = [];
-      for (let p = node.parent; p; p = p.parent) list.push(p);
-      return list;
-    };
     for (const e of model.edges) {
       const a = kindOf(e.from.id);
       const b = kindOf(e.to.id);
@@ -94,25 +89,6 @@ export const fmcPetri: DiagramType = {
         const hint = isTransition(a) ? "; for transitions in a row without places use a compact sequence: transition t \"T1\" \"T2\"" : "";
         out.push(error(`Arcs connect a place and a transition, but "${a.id}" and "${b.id}" are both ${both}${hint}`, e.loc));
         continue;
-      }
-      // Arcs crossing a subnet's border must connect inside to the border's kind
-      // (transition-bordered: transitions, place-bordered: places).
-      for (const [inner, other] of [
-        [a, b],
-        [b, a],
-      ] as const) {
-        const outerOfOther = new Set(ancestors(other));
-        for (const s of ancestors(inner)) {
-          if (outerOfOther.has(s) || (s.kind !== "transition" && s.kind !== "place")) continue;
-          if (isTransition(inner) !== isTransition(s)) {
-            out.push(
-              error(
-                `"${s.id}" is ${s.kind}-bordered: arcs crossing its border must connect to a ${s.kind} inside, but "${inner.id}" is a ${inner.kind}`,
-                e.loc,
-              ),
-            );
-          }
-        }
       }
       for (const at of e.attrs) {
         if (["card-from", "card-to", "role-from", "role-to", "arrow"].includes(at.key)) {

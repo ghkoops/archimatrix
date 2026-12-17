@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MARK } from "../web/src/fold.js";
-import { box, copyText, edit, lineCol, move, pasteOp, posOf, type Sel } from "../web/src/multicursor.js";
+import { blockPaste, box, copyText, edit, lineCol, move, pasteOp, posOf, type Sel } from "../web/src/multicursor.js";
 
 const TEXT = "place a\nplace bb\nx\nplace ccc";
 const carets = (sels: Sel[]) => sels.map((s) => (s.anchor === s.head ? `${s.head}` : `${s.anchor}-${s.head}`));
@@ -66,5 +66,22 @@ describe("moving cursors", () => {
 
   it("merges cursors that meet", () => {
     expect(carets(move(TEXT, [{ anchor: 0, head: 0 }, { anchor: 1, head: 1 }], "left", false))).toEqual(["0"]);
+  });
+});
+
+describe("blockPaste", () => {
+  const paste = (text: string, pos: number, rows: string[]) => {
+    const { edits, caret } = blockPaste(text, pos, rows);
+    const out = [...edits].sort((a, b) => b.start - a.start).reduce((s, e) => s.slice(0, e.start) + e.text + s.slice(e.end), text);
+    return { out, caret };
+  };
+  it("puts each row into the next line at the cursor's column", () => {
+    const { out, caret } = paste("ab cd\nef gh\nij kl\n", 3, ["X", "Y"]);
+    expect(out).toBe("ab Xcd\nef Ygh\nij kl\n");
+    expect(caret).toBe(11);
+  });
+  it("pads short lines and adds lines only past the end", () => {
+    expect(paste("abcd\nx\n", 3, ["1", "2", "3"]).out).toBe("abc1d\nx  2\n   3");
+    expect(paste("abcd", 2, ["1", "2"]).out).toBe("ab1cd\n  2");
   });
 });

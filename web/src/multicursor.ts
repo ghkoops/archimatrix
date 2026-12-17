@@ -155,3 +155,39 @@ export function pasteOp(clip: string, sels: Sel[]): Op {
   const lines = clip.replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n");
   return { kind: "insert", text: lines.length === sels.length && lines.length > 1 ? lines : clip.replace(/\r\n?/g, "\n") };
 }
+
+/**
+ * Paste a block (the rows of a box selection) at one cursor, as in a column editor: row i goes
+ * into line i below the cursor, at the cursor's column (short lines are padded with spaces;
+ * lines are added only past the end of the text). Returns the edits and where the cursor ends:
+ * after the last row.
+ */
+export function blockPaste(text: string, pos: number, rows: string[]): { edits: TextEdit[]; caret: number } {
+  const starts = lineStarts(text);
+  const { line, col } = lineCol(text, pos);
+  const edits: TextEdit[] = [];
+  let caret = pos;
+  let shift = 0;
+  rows.forEach((row, i) => {
+    const l = line + i;
+    if (l < starts.length) {
+      const ls = starts[l]!;
+      const le = l + 1 < starts.length ? starts[l + 1]! - 1 : text.length;
+      const at = Math.min(ls + col, le);
+      const pad = " ".repeat(ls + col - at);
+      edits.push({ start: at, end: at, text: pad + row });
+      caret = at + shift + pad.length + row.length;
+      shift += pad.length + row.length;
+    } else {
+      const add = `\n${" ".repeat(col)}${row}`;
+      edits.push({ start: text.length, end: text.length, text: add });
+      caret = text.length + shift + add.length;
+      shift += add.length;
+    }
+  });
+  // Edits at the end of the text go in order.
+  const tailEdits = edits.filter((e) => e.start === text.length && e.text.startsWith("\n"));
+  const merged = edits.filter((e) => !tailEdits.includes(e));
+  if (tailEdits.length) merged.push({ start: text.length, end: text.length, text: tailEdits.map((e) => e.text).join("") });
+  return { edits: merged, caret };
+}

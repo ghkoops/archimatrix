@@ -81,8 +81,29 @@ export function routeEdges(
     ];
     return [[c[0]!, c[1]!], [c[1]!, c[2]!], [c[2]!, c[3]!], [c[3]!, c[0]!]] as Seg[];
   });
+  // Lane dividers: in the middle of the gap between neighbouring lanes (as the Petri renderer
+  // draws them). Edges may cross them but not run along them.
+  const dividers: Seg[] = [];
+  for (const n of model.nodes.values()) {
+    const box = n.kind === "lane" ? boxes.get(n.id) : undefined;
+    if (!box) continue;
+    const others = (n.parent?.children ?? model.children).filter((c) => c.kind === "lane" && c !== n).flatMap((c) => boxes.get(c.id) ?? []);
+    const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.min(a1, b1) - Math.max(a0, b0) > 1;
+    const r = others.filter((o) => o.x >= right(box) - 0.5 && overlap(box.y, bottom(box), o.y, bottom(o))).sort((a, b) => a.x - b.x)[0];
+    if (r) {
+      const x = (right(box) + r.x) / 2;
+      dividers.push([{ x, y: Math.min(box.y, r.y) }, { x, y: Math.max(bottom(box), bottom(r)) }]);
+    }
+    const d = others.filter((o) => o.y >= bottom(box) - 0.5 && overlap(box.x, right(box), o.x, right(o))).sort((a, b) => a.y - b.y)[0];
+    if (d) {
+      const y = (bottom(box) + d.y) / 2;
+      dividers.push([{ x: Math.min(box.x, d.x), y }, { x: Math.max(right(box), right(d)), y }]);
+    }
+  }
   /** Areas around channel circles / labels of already routed edges. */
   const markers: Box[] = [];
+  /** The edge each marker belongs to. */
+  const markerOf = new Map<Box, Edge>();
   const out: RoutedEdge[] = [];
 
   type Job = { e: Edge; index: number; a: Box; b: Box; cands: Candidate[] | null; obstacles: Box[]; alone: { bends: number; cost: number } };
@@ -249,6 +270,7 @@ export function routeEdges(
     } else {
       let pool = cands;
       let others = placed;
+      let fanMarkers = markers;
       const ref = routeRefs.get(e);
       const want = { x: ref?.x ? routeCoord(ref.x, "x", e) : null, y: ref?.y ? routeCoord(ref.y, "y", e) : null };
       if (want.x != null || want.y != null) {
@@ -262,8 +284,16 @@ export function routeEdges(
           ...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", l),
           ...detours(pa, pb, sideOf(e, "from"), sideOf(e, "to"), l, { x: want.x ?? null, y: want.y ?? null }),
         ];
-        const runs = (pts: Point[], axis: "x" | "y", v: number) =>
-          segments(pts).some(([p, q]) => Math.abs(p[axis] - v) < 0.5 && Math.abs(q[axis] - v) < 0.5 && Math.hypot(q.x - p.x, q.y - p.y) > 0.5);
+        // A part running on the line; a straight path crossing it needs none (nothing to line up).
+        const runs = (pts: Point[], axis: "x" | "y", v: number) => {
+          const segs = segments(simplify(pts));
+          if (segs.length === 1) {
+            const [p, q] = segs[0]!;
+            const other = axis === "x" ? "y" : "x";
+            if (Math.abs(p[other] - q[other]) < 0.5 && v >= Math.min(p[axis], q[axis]) - 0.5 && v <= Math.max(p[axis], q[axis]) + 0.5) return true;
+          }
+          return segs.some(([p, q]) => Math.abs(p[axis] - v) < 0.5 && Math.abs(q[axis] - v) < 0.5 && Math.hypot(q.x - p.x, q.y - p.y) > 0.5);
+        };
         const ok = all.filter((c) => (want.x == null || runs(c.points, "x", want.x)) && (want.y == null || runs(c.points, "y", want.y)));
         if (ok.length) {
           pool = ok;
@@ -276,10 +306,13 @@ export function routeEdges(
             }).flatMap(([, segs]) => segs),
           );
           if (mates.size) others = placed.filter((s) => !mates.has(s));
+          // Nor do they avoid each other's labels on that line.
+          const mateEdges = new Set([...segsOf].filter(([, segs]) => segs.some((x) => mates.has(x))).map(([o]) => o));
+          if (mateEdges.size) fanMarkers = markers.filter((m) => !mateEdges.has(markerOf.get(m)!));
         }
       }
       points = pool.length
-        ? best(pool, obstacles, others, markers, headers).points
+        ? best(pool, obstacles, others, fanMarkers, headers, dividers).points
         : [port(e.from.id, a, e.from.offset)(sideOf(e, "from") ?? "bottom"), port(e.to.id, b, e.to.offset)(sideOf(e, "to") ?? "top")];
       if (want.x != null || want.y != null) ranAt.set(e, { x: want.x ?? null, y: want.y ?? null });
     }
@@ -303,7 +336,9 @@ export function routeEdges(
         anchor.dir.y === 0 ? { x: 0, y: Math.sign(outward.y) || -1 } : { x: Math.sign(outward.x) || 1, y: 0 };
     }
     if (e.label || e.op === "-o-" || e.op === "-R>") {
-      markers.push({ x: anchor.p.x - 30, y: anchor.p.y - 30, w: 60, h: 60 });
+      const m = { x: anchor.p.x - 30, y: anchor.p.y - 30, w: 60, h: 60 };
+      markers.push(m);
+      markerOf.set(m, e);
       stretches.set(e, all);
     }
     out.push(labelSide ? { edge: e, points, anchor, labelSide } : { edge: e, points, anchor });
@@ -311,8 +346,20 @@ export function routeEdges(
   // Explicit `align: <id>` (style cascade; theme-independent).
   const aligns = new Map<Edge, { ref: string; gap: string | null }>();
   const ats = new Map<Edge, NonNullable<ReturnType<typeof resolveStyle>["channelAt"]>>();
+  // `label: left|right` needs a vertical stretch, `top|bottom` a horizontal one.
+  const wantVertical = new Map<Edge, boolean>();
+  // Where a label's text sits when its line runs horizontally: its middle's distance below the
+  // anchor (above: negative), as the renderers place it (6 px from the line, then half the block).
+  const textDy = new Map<Edge, number>();
   for (const e of model.edges) {
     const st = resolveStyle(defaultTheme, model.styles, "edge", e.id, e.classes, e.attrs, styleScopes(model, e.scope));
+    if (e.label) {
+      const lines = e.label.split("\n").length;
+      const side = st.labelSide === "top" ? -1 : st.labelSide === "center" ? 0 : 1;
+      textDy.set(e, side * (6 + st.fontSize * 0.6 + ((lines - 1) * st.fontSize * 1.25) / 2));
+    }
+    if (e.label && (st.labelSide === "left" || st.labelSide === "right")) wantVertical.set(e, true);
+    if (e.label && (st.labelSide === "top" || st.labelSide === "bottom")) wantVertical.set(e, false);
     if (st.channelAt) ats.set(e, st.channelAt);
     else if (st.align) aligns.set(e, { ref: st.align, gap: st.alignGap });
     // Petri nets: conditions sit near the start of the arc (just after the place).
@@ -323,8 +370,20 @@ export function routeEdges(
     const at = ats.get(r.edge);
     if (at) r.anchor = anchorAt(r.points, at);
   }
+  // A label side the anchor's segment can't take: move the label to the longest stretch that
+  // can (fixed there, like `channel-at`). No such stretch: the side falls back as usual.
+  const fixedAnchors = new Set(ats.keys());
+  for (const r of out) {
+    const vertical = wantVertical.get(r.edge);
+    if (vertical === undefined || (r.anchor.dir.x === 0) === vertical) continue;
+    const fits = (stretches.get(r.edge) ?? []).filter((st) => (st.dir.x === 0) === vertical);
+    const best = fits.reduce<Stretch | null>((m, st) => (!m || st.len > m.len ? st : m), null);
+    if (!best) continue;
+    r.anchor = { p: { x: best.p.x + (best.dir.x * best.len) / 2, y: best.p.y + (best.dir.y * best.len) / 2 }, dir: best.dir };
+    fixedAnchors.add(r.edge);
+  }
   // Automatic alignment lines up channels of block diagrams; state diagrams only align explicitly.
-  alignAnchors(out, stretches, aligns, boxes, new Set(ats.keys()), !pairUp);
+  alignAnchors(out, stretches, aligns, boxes, fixedAnchors, !pairUp, textDy);
   // Keep declaration order in the output (drawing order).
   return out.sort((x, y) => model.edges.indexOf(x.edge) - model.edges.indexOf(y.edge));
 }
@@ -549,6 +608,7 @@ function best(
   placed: Seg[],
   markers: Box[],
   headers: Box[],
+  dividers: Seg[] = [],
 ): { points: Point[]; cost: number } {
   let winner = cands[0]!.points;
   let min = Infinity;
@@ -575,6 +635,7 @@ function best(
         else if (crosses(s, p)) cost += 300;
       }
       for (const m of markers) if (crossesInterior(s, m)) cost += 1_500;
+      for (const d of dividers) if (overlaps(s, d)) cost += 2_000;
       // Running through a compound node's label is ugly, but cheaper than a long detour.
       for (const h of headers) if (crossesInterior(s, h)) cost += 300;
       if (cost + rest + bends > min + SLACK) {
@@ -881,6 +942,7 @@ function alignAnchors(
   boxes: Map<string, Box>,
   pinned: Set<Edge>,
   auto = true,
+  textDy = new Map<Edge, number>(),
 ) {
   const usable = (st: Stretch) => st.len >= ANCHOR_MARGIN * 2;
   const byId = new Map(routes.filter((r) => r.edge.id !== null).map((r) => [r.edge.id!, r]));
@@ -946,9 +1008,24 @@ function alignAnchors(
       if (other) {
         resolve(other, path);
         target = other.anchor.p;
+        // Beside a vertical line, level with the other label's text above / below its line.
+        const dy = textDy.get(other.edge);
+        const plain = (x: Edge) => x.op !== "-o-" && x.op !== "-R>";
+        if (other.anchor.dir.y === 0 && dy !== undefined && r.edge.label && plain(r.edge) && plain(other.edge)) target = { x: target.x, y: target.y + dy };
       } else {
         const box = boxes.get(ref);
+        const port = box ? null : /^(.+)\.(top|bottom|left|right)(?:_(\d+(?:\.\d+)?))?$/.exec(ref);
+        const of = port ? boxes.get(port[1]!) : undefined;
         if (box) target = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+        else if (port && of) {
+          // A port: the point `pct` percent along that side (left to right, top to bottom).
+          const f = Math.min(100, Math.max(0, port[3] === undefined ? 50 : Number(port[3]))) / 100;
+          const side = port[2]!;
+          target =
+            side === "top" || side === "bottom"
+              ? { x: of.x + of.w * f, y: side === "top" ? of.y : of.y + of.h }
+              : { x: side === "left" ? of.x : of.x + of.w, y: of.y + of.h * f };
+        }
       }
     }
     if (target) moveTo(r, target);

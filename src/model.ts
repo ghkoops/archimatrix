@@ -403,8 +403,19 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
       }
       continue;
     }
+    // A port (`n.left_25`): that point on the node's outline.
+    const port = /^(.+)\.(?:top|bottom|left|right)(?:_\d+(?:\.\d+)?)?$/.exec(al.ref);
+    if (port && !model.nodes.has(al.ref) && !edgeIds.has(al.ref)) {
+      if (!model.nodes.has(port[1]!)) diagnostics.push(error(`Unknown node "${port[1]}" in align`, al.loc));
+      continue;
+    }
     if (!model.nodes.has(al.ref) && !edgeIds.has(al.ref)) {
-      diagnostics.push(error(`Unknown id "${al.ref}" in align (name an edge with #name to align to it)`, al.loc));
+      const pct = /^(.+)_(\d+(?:\.\d+)?)$/.exec(al.ref);
+      const hint =
+        pct && model.nodes.has(pct[1]!)
+          ? ` (a point on a node's outline needs a side: ${pct[1]}.top_${pct[2]}, .bottom_, .left_ or .right_)`
+          : " (name an edge with #name to align to it)";
+      diagnostics.push(error(`Unknown id "${al.ref}" in align${hint}`, al.loc));
       continue;
     }
     if (al.ref === e.id) {

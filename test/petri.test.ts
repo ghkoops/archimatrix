@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { buildModel, compile, format, layoutModel, parse, render, renderAscii } from "../src/index.js";
+import { buildModel, compile, format, layoutModel, parse, render, renderAscii, routeEdges } from "../src/index.js";
 
 const errors = (src: string) => compile(src).diagnostics.filter((d) => d.severity === "error").map((d) => d.message);
 const pn = (body: string) => `diagram fmc-petri\n${body}`;
@@ -45,14 +46,14 @@ describe("fmc-petri", () => {
     expect(errors(pn(`place a\ntransition t\na <- t\n`))).toEqual([expect.stringContaining('use "->"')]);
   });
 
-  it("checks subnet borders", () => {
+  it("lets arcs cross subnet borders to any node inside", () => {
     const sub = (kind: string, inner: string) =>
       pn(`layout {\n  x s\n}\n${kind === "transition" ? "place" : "transition"} x\n${kind} s "Sub" {\n  layout {\n    i\n  }\n  ${inner} i\n}\nx -> i\n`);
     expect(errors(sub("transition", "transition"))).toEqual([]);
     expect(errors(sub("place", "place"))).toEqual([]);
-    // A transition outside, a place inside a transition-bordered subnet: bipartite, but the border is wrong.
-    const wrong = pn(`layout {\n  x s\n}\ntransition x\ntransition s "Sub" {\n  layout {\n    i\n  }\n  place i\n}\nx -> i\n`);
-    expect(errors(wrong)).toEqual([expect.stringContaining('"s" is transition-bordered')]);
+    // A transition outside, a place inside a transition-bordered subnet: allowed (only bipartite counts).
+    const mixed = pn(`layout {\n  x s\n}\ntransition x\ntransition s "Sub" {\n  layout {\n    i\n  }\n  place i\n}\nx -> i\n`);
+    expect(errors(mixed)).toEqual([]);
   });
 
   it("draws lanes with dividers and stacked subnets", () => {
@@ -130,5 +131,88 @@ ${extra}`;
     const m = layoutModel(mutual.model);
     expect(m.boxes.get("a")!.w).toBeCloseTo(m.boxes.get("b")!.w);
     expect(render(src(`transition z "Z" { min-width: nope 10 }\n`)).diagnostics.map((d) => d.message)).toContain('Unknown node "nope" in min-width');
+  });
+  it("puts an arc label on a segment that can take its side", () => {
+    const { model, layout } = compile(
+      pn(`layout {\n  a\n  b\n}\n(a marked) -> [b "send"]\nb.bottom -> a.right "every 5 min" { label: right }\n`),
+    );
+    const routes = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii, layout!.symbols);
+    const back = routes.find((r) => r.edge.from.id === "b")!;
+    expect(back.anchor.dir.x).toBe(0);
+    expect(back.anchor.p.x).toBeGreaterThan(layout!.boxes.get("b")!.x + layout!.boxes.get("b")!.w);
+  });
+  it("aligns an arc label to a port", () => {
+    const src = (at: string) =>
+      pn(`layout {\n  a  .\n  .  m\n  b  .\n}\nplace a\ntransition m "M M M M M M M M M M M M M M M M M"\na -> [b "B"] "c" { label: right; align: ${at} }\n`);
+    const y = (at: string) => {
+      const { model, layout, diagnostics } = compile(src(at));
+      expect(diagnostics).toEqual([]);
+      const routes = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii, layout!.symbols);
+      return { y: routes.find((r) => r.edge.label)!.anchor.p.y, m: layout!.boxes.get("m")! };
+    };
+    const { y: top, m } = y("m.left_25");
+    expect(top).toBeCloseTo(m.y + m.h * 0.25);
+    expect(y("m.left").y).toBeCloseTo(m.y + m.h / 2);
+    expect(errors(src("m_25"))[0]).toContain("needs a side: m.top_25");
+    expect(errors(src("q.left_25"))).toEqual(['Unknown node "q" in align']);
+  });
+  it("fans arcs on a route-y line: a straight one stays straight, labels don't push mates away", () => {
+    const src = pn(`layout {
+  .  .  p  .  .
+  a  b  c  d  e
+}
+place p
+transition a "A"
+transition b "B"
+transition c "C"
+transition d "D"
+transition e "E"
+p.bottom -> a.top "1" #lead { label: top; align: a.top_75 }
+p.bottom -> b.top "2" .fan { label: top; align: b.top_75 }
+p.bottom -> c.top "3" .fan
+p.bottom -> d.top "4" .fan { label: top; align: d.top_25 }
+p.bottom -> e.top "5" .fan { label: top; align: e.top_25 }
+style .fan { route-y: lead }
+`);
+    const { model, layout, diagnostics } = compile(src);
+    expect(diagnostics).toEqual([]);
+    const routes = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii, layout!.symbols);
+    const to = (id: string) => routes.find((r) => r.edge.to.id === id)!.points;
+    expect(to("c").length).toBe(2);
+    const lineY = to("a")[1]!.y;
+    for (const id of ["b", "d", "e"]) {
+      expect(to(id).length).toBe(4);
+      expect(to(id)[1]!.y).toBeCloseTo(lineY);
+    }
+  });
+  it("puts a label beside a vertical arc level with the label it aligns to", () => {
+    const src = pn(`layout {
+  .  p  .
+  a  c  b
+}
+place p
+transition a "A"
+transition b "B"
+transition c "C"
+p.bottom -> a.top "1" #lead { label: top }
+p.bottom -> b.top "2" { label: top; route-y: lead }
+p.bottom -> c.top "3" { label: right; align: lead }
+`);
+    const { svg, diagnostics } = render(src);
+    expect(diagnostics).toEqual([]);
+    const y = (t: string) => new RegExp(`<tspan x="[\\d.]+" y="([\\d.]+)"[^>]*>${t}<`).exec(svg!)![1];
+    expect(y("3")).toBe(y("1"));
+  });
+  it("never routes an arc along a lane divider", () => {
+    const { model, layout } = compile(readFileSync(new URL("../examples/fmc-petri.am", import.meta.url), "utf8"));
+    const lanes = model!.children.filter((c) => c.kind === "lane").map((c) => layout!.boxes.get(c.id)!).sort((p, q) => p.x - q.x);
+    const dividers = lanes.slice(1).map((b, i) => (lanes[i]!.x + lanes[i]!.w + b.x) / 2);
+    expect(dividers.length).toBeGreaterThan(0);
+    const routes = routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii, layout!.symbols);
+    for (const r of routes)
+      for (let i = 0; i + 1 < r.points.length; i++) {
+        const [p, q] = [r.points[i]!, r.points[i + 1]!];
+        for (const x of dividers) expect(Math.abs(p.x - x) < 1 && Math.abs(q.x - x) < 1).toBe(false);
+      }
   });
 });

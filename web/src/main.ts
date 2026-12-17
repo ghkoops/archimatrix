@@ -1,5 +1,7 @@
 import { marked } from "marked";
 import { format, formatDiagnostics, render, renderAscii, type Diagnostic } from "../../src/index.js";
+import { idAt, occurrences, rename } from "./rename.js";
+import { toggleNotation } from "./notation.js";
 import { complete, filter, flagsFor, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
@@ -53,6 +55,7 @@ import {
   type Range,
 } from "./fold.js";
 import {
+  blockPaste,
   box as boxSels,
   copyText,
   edit as editSels,
@@ -556,7 +559,76 @@ function runCommand(command: Command) {
       return setFolded(docBlocks().blocks.map((b) => ({ start: b.start, end: b.end })));
     case "unfoldAll":
       return folds.length ? setFolded([]) : undefined;
+    case "rename":
+      return openRename();
+    case "notation":
+      return toggleNotationAtCursor();
   }
+}
+
+// ------------------------------------------------------------------ rename (F2)
+
+let renameBox: HTMLElement | null = null;
+
+function closeRename(focus = true) {
+  renameBox?.remove();
+  renameBox = null;
+  if (focus) source.focus({ preventScroll: true });
+}
+
+/** Rename the id at the cursor: a field at the caret; Enter renames every use, Esc cancels. */
+function openRename() {
+  closeRename(false);
+  const text = doc();
+  const tok = idAt(text, selFrom());
+  if (!tok) return toast("Put the cursor on an id to rename it", "error");
+  const count = occurrences(text, tok.word).length;
+  const check = rename(text, tok.word, `${tok.word}_x${Date.now()}`);
+  if ("error" in check && check.error.includes("not a node id")) return toast(`"${tok.word}" is not a node id or edge name`, "error");
+  const box = document.createElement("div");
+  box.className = "rename-box";
+  box.innerHTML = `<label>Rename <b class="mono">${escapeHtml(tok.word)}</b> <span class="muted">(${count} place${count === 1 ? "" : "s"})</span></label>
+    <input class="mono" type="text" spellcheck="false" autocomplete="off" aria-label="New id" />
+    <div class="rename-hint muted"><kbd>Enter</kbd> rename · <kbd>Esc</kbd> cancel</div>`;
+  document.body.append(box);
+  renameBox = box;
+  const input = box.querySelector("input")!;
+  input.value = tok.word;
+  const rect = source.getBoundingClientRect();
+  const p = caretPoint(viewPos(tok.start));
+  box.style.left = `${Math.max(8, Math.min(rect.left + p.x - 8, window.innerWidth - box.offsetWidth - 8))}px`;
+  let top = rect.top + p.y + LINE_HEIGHT + 2;
+  if (top + box.offsetHeight > window.innerHeight - 8) top = rect.top + p.y - box.offsetHeight - 2;
+  box.style.top = `${top}px`;
+  input.focus();
+  input.select();
+  const hint = box.querySelector<HTMLElement>(".rename-hint")!;
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      return closeRename();
+    }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const r = rename(doc(), tok.word, input.value.trim());
+    if ("error" in r) {
+      hint.textContent = r.error;
+      hint.classList.add("error");
+      return;
+    }
+    closeRename();
+    if (r.count && applySourceEdits(r.edits)) toast(`Renamed "${tok.word}" to "${input.value.trim()}" in ${r.count} place${r.count === 1 ? "" : "s"}`);
+  });
+  input.addEventListener("blur", () => setTimeout(() => renameBox === box && closeRename(false), 100));
+}
+
+/** Expand the short notation at the cursor (or in the selection), or collapse the selected arcs. */
+function toggleNotationAtCursor() {
+  const r = toggleNotation(doc(), selFrom(), selTo());
+  if ("error" in r) return toast(r.error, "error");
+  const what = r.mode === "expand" ? `Expanded ${r.count} chain${r.count === 1 ? "" : "s"}` : `Collapsed into ${r.count} chain${r.count === 1 ? "" : "s"}`;
+  if (applySourceEdits(r.edits)) toast(what);
 }
 
 // Fold and unfold from the gutter.
@@ -754,6 +826,8 @@ source.addEventListener(
   "keydown",
   (e) => {
     if (!multi || e.isComposing || recording || commandFor(e, shortcuts)) return;
+    // A modifier on its own (⌘ before C, ⇧ before an arrow, …) changes nothing yet.
+    if (["Shift", "Alt", "Meta", "Control", "CapsLock", "OS", "AltGraph", "Fn"].includes(e.key)) return;
     const plain = !e.metaKey && !e.ctrlKey;
     const stop = () => {
       e.preventDefault();
@@ -775,7 +849,18 @@ source.addEventListener(
     else if (plain && e.key === "Enter") op = { kind: "insert", text: "\n" };
     else if (plain && e.key === "Tab" && !e.shiftKey) op = { kind: "insert", text: "  " };
     else if (plain && e.key.length === 1) op = { kind: "insert", text: e.key };
-    else if (!plain && /^[cxv]$/i.test(e.key)) return; // copy / cut / paste events below
+    else if (!plain && /^[cx]$/i.test(e.key)) {
+      // The textarea's own selection is only the last cursor (often empty): the browser would
+      // copy that, or not fire `copy` at all. Select its text so it fires; the handler below
+      // puts the selections on the clipboard and the cursors back.
+      source.setSelectionRange(0, source.value.length);
+      // No copy event after all (the key went elsewhere): the cursors again.
+      const sels = multi;
+      setTimeout(() => {
+        if (multi === sels && source.selectionStart === 0 && source.selectionEnd === source.value.length) setMulti(sels);
+      });
+      return;
+    } else if (!plain && /^v$/i.test(e.key)) return; // paste event below
     else if (!plain || e.key === "Tab") {
       // Anything else (undo, select all, …): back to one cursor, then as usual.
       setMulti([multi[multi.length - 1]!]);
@@ -791,6 +876,9 @@ source.addEventListener(
 );
 /** The selections in the source (folded bodies included), for the clipboard. */
 const multiCopy = () => copyText(doc(), multi!.map((s) => ({ anchor: toDoc(s.anchor, folds), head: toDoc(s.head, folds) })));
+/** The text last copied from several cursors: pasted at one cursor, it goes in as a block. */
+let boxClip: string | null = null;
+const clipText = (t: string) => t.replace(/\r\n?/g, "\n").replace(/\n$/, "");
 for (const type of ["copy", "cut"] as const) {
   source.addEventListener(
     type,
@@ -798,8 +886,11 @@ for (const type of ["copy", "cut"] as const) {
       if (!multi) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      e.clipboardData?.setData("text/plain", multiCopy());
+      const copied = multiCopy();
+      boxClip = clipText(copied);
+      e.clipboardData?.setData("text/plain", copied);
       if (type === "cut") multiEdit({ kind: "insert", text: "" });
+      else setMulti(multi);
     },
     true,
   );
@@ -807,10 +898,22 @@ for (const type of ["copy", "cut"] as const) {
 source.addEventListener(
   "paste",
   (e) => {
-    if (!multi) return;
+    const clip = e.clipboardData?.getData("text/plain") ?? "";
+    if (!multi) {
+      // A box copied from several cursors, pasted at one: row by row from the cursor down.
+      if (boxClip === null || clipText(clip) !== boxClip || !boxClip.includes("\n")) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const text = doc();
+      const [a, b] = [selFrom(), selTo()];
+      const base = a === b ? text : text.slice(0, a) + text.slice(b);
+      const { edits, caret } = blockPaste(base, a, boxClip.split("\n"));
+      setDoc(applyEdits(base, edits), { sel: [caret, caret] });
+      return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
-    multiEdit(pasteOp(e.clipboardData?.getData("text/plain") ?? "", multi));
+    multiEdit(pasteOp(clip, multi));
   },
   true,
 );

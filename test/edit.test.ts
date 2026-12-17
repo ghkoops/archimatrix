@@ -75,6 +75,13 @@ group("context menu edits", () => {
     parses(out);
   });
 
+  it("puts an arc condition after an inline node's port", () => {
+    const src = `diagram fmc-petri\n(p).bottom -> [t "T"].top\n`;
+    const out = applyEdits(src, setLabel(src, map(src).edges[0]!.after, "3"));
+    expect(out).toBe(`diagram fmc-petri\n(p).bottom -> [t "T"].top "3"\n`);
+    parses(out);
+  });
+
   it("moves a node in its layout matrix, swaps single cells, grows the matrix", () => {
     const m = map(SRC);
     const { layout } = layoutOf(m, node(SRC, "s1"))!;

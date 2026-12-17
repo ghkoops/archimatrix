@@ -2217,3 +2217,33 @@ select.ctx-input {
   font-size: 12px;
   line-height: 18px;
 }
+
+/* Rename (F2): a field at the caret. */
+.rename-box {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 280px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r);
+  background: var(--surface-lowest);
+  box-shadow: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  font: 12px var(--font-body);
+}
+
+.rename-box input {
+  padding: 5px 8px;
+  border: 1px solid var(--brand-amber);
+  border-radius: var(--r);
+  background: var(--surface-lowest);
+  color: var(--on-surface);
+  font-size: 13px;
+  outline: none;
+}
+
+.rename-hint.error {
+  color: var(--error, #c0392b);
+}

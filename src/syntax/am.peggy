@@ -256,7 +256,8 @@ ChainGroup
 // A port after an inline node (`[t "T"].top`) says where arcs meet it (see chainStatements).
 ChainItem
   = item:(InlineTransition / InlinePlace) port:("." @Port)? {
-      if (port) item.endpoint = { ...item.endpoint, side: port.side, offset: port.offset };
+      // The endpoint's range covers the port, so a condition goes after it (`[t].top "c"`).
+      if (port) item.endpoint = { ...item.endpoint, side: port.side, offset: port.offset, loc: { ...item.endpoint.loc, end: location().end } };
       return item;
     }
   / endpoint:Endpoint { return { endpoint, decl: null }; }
