@@ -45,7 +45,9 @@ export const PALETTE_ROLES: Record<string, string> = {
   muted: "de-emphasised: optional, external, legacy",
 };
 
-type Palette = Record<keyof typeof PALETTE_ROLES, string>;
+type Role = keyof typeof PALETTE_ROLES;
+/** Every role; a preset may also fix a role's `-soft` tint instead of mixing it. */
+type Palette = Record<Role, string> & Partial<Record<`${Role}-soft`, string>>;
 
 const SANS = "Helvetica, Arial, sans-serif";
 const INTER = "Inter, Segoe UI, Helvetica, Arial, sans-serif";
@@ -59,7 +61,21 @@ const HAND = "Virgil, Kalam, Patrick Hand, Noteworthy, Segoe Print, Bradley Hand
 const PRESETS: Record<string, Preset> = {
   default: {
     description: "Black lines on white, Helvetica (the FMC reference sheets)",
-    palette: { primary: "#1d4ed8", secondary: "#7c3aed", tertiary: "#0f766e", accent: "#c2410c", info: "#0369a1", success: "#15803d", warning: "#b45309", error: "#b91c1c", muted: "#6b7280" },
+    // Roles from one blue-grey shade scale (100 #EFF4F6 … 1000 #0F171A); accent and the status
+    // colours stay distinct hues so they read as such.
+    palette: {
+      primary: "#538493", // shade-600
+      "primary-soft": "#cddee3", // complementary-1
+      secondary: "#2e4952", // shade-800
+      "secondary-soft": "#eff4f6", // shade-100
+      tertiary: "#8db3bf", // shade-400
+      info: "#406772", // shade-700
+      muted: "#6c9dac", // shade-500
+      accent: "#c2410c",
+      success: "#15803d",
+      warning: "#b45309",
+      error: "#b91c1c",
+    },
   },
   print: {
     description: "Pure black on white with heavier lines and a serif font, for paper",
