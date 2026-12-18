@@ -1624,6 +1624,7 @@ function openContext(target: EventTarget | null) {
 function closeContext() {
   ctx = null;
   ctxPanel = null;
+  panelFocus = undefined;
   ctxBar.hidden = ctxPop.hidden = true;
   for (const el of preview.querySelectorAll(".am-sel")) el.classList.remove("am-sel");
 }
@@ -2133,8 +2134,9 @@ function toggleCode(root: HTMLElement) {
 
 /** The open panel (label, move or style) for the current target. */
 /** Style panel groups (attributes not listed here go to "Other"). */
+/** Text attributes: edited in the Label panel, with the text colour. */
+const TEXT_KEYS = ["label", "font", "font-family", "font-size", "font-style", "font-weight"];
 const STYLE_GROUPS: [string, string[]][] = [
-  ["Text", ["label", "font", "font-family", "font-size", "font-style", "font-weight"]],
   ["Size", ["min-width", "min-height"]],
   ["Align", ["align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle"]],
   ["Route", ["route-x", "route-y", "channel-at", "relation-at"]],
@@ -2160,13 +2162,92 @@ function edgeNames(text: string): string[] {
   return [...new Set(names)];
 }
 
+/** A colour attribute row: swatch with picker, text field, reset. */
+function colorRowHtml(k: string, label: string, v: string): string {
+  const hex = v ? toHex(editorPalette[v] ?? v) : null;
+  return `<div class="ctx-row" data-attr="${k}">
+    <span class="ctx-label">${label}</span>
+    <label class="ctx-swatch${hex ? "" : " empty"}" style="${hex ? `--swatch:${hex}` : ""}"><input type="color" data-key="${k}-c" value="${hex ?? "#000000"}" aria-label="${label} color" /></label>
+    <input class="ctx-input mono" data-key="${k}" type="text" spellcheck="false" placeholder="theme default" value="${escapeHtml(v)}" aria-label="${k}" />
+    <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Reset ${k}" title="Back to the theme default"><svg class="icon"><use href="#i-close" /></svg></button>
+  </div>`;
+}
+
+/** An attribute row: text field with suggestions, reset. `forRow`: it goes into a sequence row's block. */
+function attrRowHtml(a: StyleAttr, v: string, options: [string, string][], forRow = false): string {
+  return `<div class="ctx-row wide${v ? " set" : ""}" data-attr="${a.key}"${forRow ? ' data-target="row"' : ""}>
+    <span class="ctx-label mono" title="${escapeHtml(a.detail)}">${a.key}</span>
+    <input class="ctx-input mono" data-key="${a.key}" list="ctx-dl-${a.key}" type="text" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(a.example.replace(/^[\w-]+:\s*/, "").split("   ")[0]!)}" value="${escapeHtml(v)}" aria-label="${a.key}: ${escapeHtml(a.detail)}" title="${escapeHtml(a.detail)}" />
+    <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Remove ${a.key}" title="Remove (style rules apply again)"><svg class="icon"><use href="#i-close" /></svg></button>
+    <datalist id="ctx-dl-${a.key}">${[...options, ["default", "theme value: undo style rules"]].map(([o, d]) => `<option value="${escapeHtml(o)}">${escapeHtml(d)}</option>`).join("")}</datalist>
+  </div>`;
+}
+
+/** The value of attribute `k` in the selected element's own block (as written), or "". */
+function ownAttrValue(text: string, k: string): string {
+  const info = ctxInfo();
+  if (!info) return "";
+  const { node, edge } = info;
+  const from = node ? node.idEnd : edge!.after;
+  const end = node ? node.end : edge!.end;
+  const a = (node ? node.attrs : edge!.attrs).find((x) => x.key === k && x.start >= from && x.end <= end);
+  return a ? attrValue(text, a) : "";
+}
+
+/**
+ * Wire the attribute rows in `root`: Enter, leaving the field, a suggestion or the colour picker
+ * writes into the element's own block; ✕ removes the attribute. `toRow` writes a row marked
+ * `data-target="row"` (a sequence row's icon size / colour) somewhere else.
+ */
+function wireAttrRows(root: HTMLElement, toRow?: (key: string, value: string | null) => void) {
+  for (const row of root.querySelectorAll<HTMLElement>(".ctx-row[data-attr]")) {
+    const key = row.dataset.attr!;
+    const set = (v: string | null) => {
+      const info = ctxInfo();
+      if (!info) return;
+      panelFocus = key;
+      if (row.dataset.target === "row" && toRow) return void toRow(key, v);
+      const d = info.node
+        ? { from: info.node.idEnd, end: info.node.end, attrs: info.node.attrs }
+        : { from: info.edge!.after, end: info.edge!.end, attrs: info.edge!.attrs };
+      applySourceEdits(setAttr(doc(), d, key, v));
+    };
+    const color = row.querySelector<HTMLInputElement>('input[type="color"]');
+    color?.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
+    color?.addEventListener("input", (e) => {
+      row.querySelector<HTMLElement>(".ctx-swatch")!.style.setProperty("--swatch", (e.target as HTMLInputElement).value);
+      row.querySelector(".ctx-swatch")!.classList.remove("empty");
+    });
+    const field = row.querySelector<HTMLInputElement>('input[type="text"]')!;
+    // Enter, leaving the field or picking a suggestion.
+    field.addEventListener("change", () => set(field.value.trim() || null));
+    field.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      set(field.value.trim() || null);
+    });
+    row.querySelector("button.ctx-clear")!.addEventListener("click", () => set(null));
+  }
+}
+
+/** The attribute field whose change was just written: focused again when the panel is redrawn. */
+let panelFocus: string | undefined;
+
+/** Focus a panel field again (after a redraw); done with the remembered one. */
+function focusField(el: HTMLElement) {
+  el.focus();
+  panelFocus = undefined;
+}
+
 function renderPanel() {
   const info = ctxInfo();
   if (!info || !ctxPanel) {
     ctxPop.hidden = true;
     return;
   }
-  const keepFocus = ctxPop.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
+  // The field to focus again: the focused one, or the attribute field whose change was just written
+  // (the edit takes the focus away before the panel is drawn again).
+  const keepFocus = (ctxPop.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined) ?? panelFocus;
   ctxPop.hidden = false;
   ctxPop.dataset.panel = ctxPanel;
   const { map, node, edge, part } = info;
@@ -2180,6 +2261,22 @@ function renderPanel() {
     // "Use id" removes the string again. Edges have no fallback: empty removes the label.
     const initial = cur ? cur.raw : node ? doc().slice(node.idStart, node.idEnd) : "";
     const placeholder = node ? "(empty: no text)" : "(no label)";
+    /** Text colour and font attributes of the element (its own block), under the label editor. */
+    const labelStyleHtml = () => {
+      const all = styleAttrs(node ? node.kind : "edge", diagramType(text));
+      const color = all.some((a) => a.key === "color") ? colorRowHtml("color", "Colour", ownAttrValue(text, "color")) : "";
+      const list = TEXT_KEYS.flatMap((k) => all.filter((a) => a.key === k));
+      if (!color && !list.length) return "";
+      const count = list.filter((a) => ownAttrValue(text, a.key)).length;
+      const open = ctxOpenGroups.has("Text") || count > 0;
+      return `<div class="ctx-sub">Text style${part ? ` <span class="muted">(all rows of ${escapeHtml(node!.id)})</span>` : ""}</div>${color}${
+        list.length
+          ? `<details class="ctx-group" data-group="Text"${open ? " open" : ""}><summary>Font and position${count ? ` <span class="ctx-count">${count}</span>` : ""}</summary>${list
+              .map((a) => attrRowHtml(a, ownAttrValue(text, a.key), a.values))
+              .join("")}</details>`
+          : ""
+      }`;
+    };
     ctxPop.innerHTML = `<div class="ctx-head"><span>Label of <b>${escapeHtml(name)}</b></span>
       <span class="ctx-modes" role="radiogroup" aria-label="Editor">
         <button type="button" role="radio" data-label-mode="text" title="Edit the text as it is drawn">Text</button>
@@ -2188,7 +2285,14 @@ function renderPanel() {
         node && !part ? `<button type="button" class="ctx-link" ${cur ? "" : "disabled"} title="Remove the label string: the node shows its id">Use id</button>` : ""
       }</div>
       <div class="ctx-label-body"></div>
-      <div class="ctx-foot"></div>`;
+      <div class="ctx-foot"></div>
+      ${labelStyleHtml()}`;
+    wireAttrRows(ctxPop);
+    for (const d of ctxPop.querySelectorAll<HTMLDetailsElement>("details.ctx-group")) {
+      d.addEventListener("toggle", () => (d.open ? ctxOpenGroups.add(d.dataset.group!) : ctxOpenGroups.delete(d.dataset.group!)));
+    }
+    // After changing a text attribute, its field keeps the focus (not the label editor).
+    const styleFocus = keepFocus && keepFocus !== "label" && keepFocus !== "label-rich" ? ctxPop.querySelector<HTMLElement>(`[data-key="${keepFocus}"]`) : null;
     const body = ctxPop.querySelector<HTMLElement>(".ctx-label-body")!;
     const foot = ctxPop.querySelector<HTMLElement>(".ctx-foot")!;
     const commit = (value: string | null) => {
@@ -2225,6 +2329,7 @@ function renderPanel() {
           apply(input.value);
         });
         requestAnimationFrame(() => {
+          if (styleFocus) return focusField(styleFocus);
           input.focus();
           input.select();
         });
@@ -2278,6 +2383,7 @@ function renderPanel() {
         });
       });
       requestAnimationFrame(() => {
+        if (styleFocus) return focusField(styleFocus);
         rich.focus();
         const range = document.createRange();
         range.selectNodeContents(rich);
@@ -2295,13 +2401,7 @@ function renderPanel() {
   }
   if (ctxPanel === "style") {
     const all = styleAttrs(node ? node.kind : "edge", diagramType(text));
-    const attrs = node ? node.attrs : edge!.attrs;
-    const from = node ? node.idEnd : edge!.after;
-    const end = node ? node.end : edge!.end;
-    const value = (k: string) => {
-      const a = attrs.find((x) => x.key === k && x.start >= from && x.end <= end);
-      return a ? attrValue(text, a) : "";
-    };
+    const value = (k: string) => ownAttrValue(text, k);
     // A row's icon is in its label's block; the last label's is the node's own block.
     const own = part && !part.last ? part : null;
     const rowValue = (k: string) => {
@@ -2309,12 +2409,13 @@ function renderPanel() {
       const a = own.attrs.find((x) => x.key === k);
       return a ? attrValue(text, a) : "";
     };
-    const NAMES: Record<string, string> = { fill: "Fill", stroke: "Line", color: "Text" };
+    const NAMES: Record<string, string> = { fill: "Fill", stroke: "Line" };
     const keys = all.filter((a) => a.key in NAMES).map((a) => a.key);
     const media = node && all.some((a) => a.key === "icon");
     // Icon size and color sit with the icon (and, like it, go into a sequence row's own block).
     const ICON_KEYS = ["icon-size", "icon-color"];
-    const shown = new Set([...keys, ...(media ? ["icon", "image", "icon-position", ...ICON_KEYS] : [])]);
+    // Text colour and font attributes are in the Label panel.
+    const shown = new Set([...keys, "color", ...TEXT_KEYS, ...(media ? ["icon", "image", "icon-position", ...ICON_KEYS] : [])]);
     const rest = all.filter((a) => !shown.has(a.key));
     const grouped = STYLE_GROUPS.map(([title, ks]) => [title, ks.flatMap((k) => rest.filter((a) => a.key === k))] as const);
     const other = rest.filter((a) => !STYLE_GROUPS.some(([, ks]) => ks.includes(a.key)));
@@ -2325,16 +2426,7 @@ function renderPanel() {
       const nodes = map.nodes.filter((n) => n.id !== node?.id && (kind !== "agent" || n.kind === "agent")).map((n): [string, string] => [n.id, n.kind]);
       return kind === "ref" ? [...nodes, ...edgeNames(text).map((e): [string, string] => [e, "named edge"])] : nodes;
     };
-    const row = (a: StyleAttr, forRow = false) => {
-      const v = forRow ? rowValue(a.key) : value(a.key);
-      const options = [...a.values, ...ids(a.ids), ["default", "theme value: undo style rules"] as [string, string]];
-      return `<div class="ctx-row wide${v ? " set" : ""}" data-attr="${a.key}"${forRow ? ' data-target="row"' : ""}>
-          <span class="ctx-label mono" title="${escapeHtml(a.detail)}">${a.key}</span>
-          <input class="ctx-input mono" data-key="${a.key}" list="ctx-dl-${a.key}" type="text" spellcheck="false" autocomplete="off" placeholder="${escapeHtml(a.example.replace(/^[\w-]+:\s*/, "").split("   ")[0]!)}" value="${escapeHtml(v)}" aria-label="${a.key}: ${escapeHtml(a.detail)}" title="${escapeHtml(a.detail)}" />
-          <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Remove ${a.key}" title="Remove (style rules apply again)"><svg class="icon"><use href="#i-close" /></svg></button>
-          <datalist id="ctx-dl-${a.key}">${options.map(([o, d]) => `<option value="${escapeHtml(o)}">${escapeHtml(d)}</option>`).join("")}</datalist>
-        </div>`;
-    };
+    const row = (a: StyleAttr, forRow = false) => attrRowHtml(a, forRow ? rowValue(a.key) : value(a.key), [...a.values, ...ids(a.ids)], forRow);
     // Classes: the element's (removable) and the defined ones to add.
     const mine = node ? node.classes : edge!.classes;
     const defined = definedClasses(text);
@@ -2388,18 +2480,7 @@ function renderPanel() {
       ${flagRow}
       ${classRow}
       <div class="ctx-sub">Own attributes</div>
-      ${keys
-        .map((k) => {
-          const v = value(k);
-          const hex = v ? toHex(editorPalette[v] ?? v) : null;
-          return `<div class="ctx-row" data-attr="${k}">
-            <span class="ctx-label">${NAMES[k]}</span>
-            <label class="ctx-swatch${hex ? "" : " empty"}" style="${hex ? `--swatch:${hex}` : ""}"><input type="color" data-key="${k}-c" value="${hex ?? "#000000"}" aria-label="${NAMES[k]} color" /></label>
-            <input class="ctx-input mono" data-key="${k}" type="text" spellcheck="false" placeholder="theme default" value="${escapeHtml(v)}" aria-label="${k}" />
-            <button type="button" class="ctx-clear" ${v ? "" : "disabled"} aria-label="Reset ${k}" title="Back to the theme default"><svg class="icon"><use href="#i-close" /></svg></button>
-          </div>`;
-        })
-        .join("")}
+      ${keys.map((k) => colorRowHtml(k, NAMES[k]!, value(k))).join("")}
       ${media ? mediaRows(rowValue) + all.filter((a) => ICON_KEYS.includes(a.key)).map((a) => row(a, true)).join("") : ""}
       ${grouped
         .filter(([, list]) => list.length)
@@ -2452,35 +2533,10 @@ function renderPanel() {
     for (const d of ctxPop.querySelectorAll<HTMLDetailsElement>("details.ctx-group")) {
       d.addEventListener("toggle", () => (d.open ? ctxOpenGroups.add(d.dataset.group!) : ctxOpenGroups.delete(d.dataset.group!)));
     }
-    for (const row of ctxPop.querySelectorAll<HTMLElement>(".ctx-row[data-attr]")) {
-      const key = row.dataset.attr!;
-      const set = (v: string | null) => {
-        const info = ctxInfo();
-        if (!info) return;
-        // Icon size / color of a sequence row: in that row's block, like its icon.
-        if (row.dataset.target === "row" && own) return void setLabelAttr(info.node!.id, own.index, key, v);
-        const d = info.node
-          ? { from: info.node.idEnd, end: info.node.end, attrs: info.node.attrs }
-          : { from: info.edge!.after, end: info.edge!.end, attrs: info.edge!.attrs };
-        applySourceEdits(setAttr(doc(), d, key, v));
-      };
-      const color = row.querySelector<HTMLInputElement>('input[type="color"]');
-      color?.addEventListener("change", (e) => set((e.target as HTMLInputElement).value));
-      color?.addEventListener("input", (e) => {
-        row.querySelector<HTMLElement>(".ctx-swatch")!.style.setProperty("--swatch", (e.target as HTMLInputElement).value);
-        row.querySelector(".ctx-swatch")!.classList.remove("empty");
-      });
-      const field = row.querySelector<HTMLInputElement>('input[type="text"]')!;
-      // Enter, leaving the field or picking a suggestion.
-      field.addEventListener("change", () => set(field.value.trim() || null));
-      field.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        set(field.value.trim() || null);
-      });
-      row.querySelector("button.ctx-clear")!.addEventListener("click", () => set(null));
-    }
-    if (keepFocus) ctxPop.querySelector<HTMLElement>(`[data-key="${keepFocus}"]`)?.focus();
+    // Icon size / color of a sequence row: in that row's block, like its icon.
+    wireAttrRows(ctxPop, own ? (key, v) => void setLabelAttr(node!.id, own.index, key, v) : undefined);
+    const again = keepFocus ? ctxPop.querySelector<HTMLElement>(`[data-key="${keepFocus}"]`) : null;
+    if (again) focusField(again);
     return;
   }
   // Move: the layout matrix of its scope. A click picks the destination of its top-left cell;
