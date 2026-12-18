@@ -50,6 +50,12 @@ export interface ThemeOptions {
    * An explicit `theme` object wins over both.
    */
   themeName?: string;
+  /**
+   * The canvas colour, instead of the theme's: e.g. `transparent` (or `none`) to show the page
+   * behind the diagram. Everything else keeps the theme's colours; tints are still mixed from the
+   * theme's own background, so pick a theme that suits the page (`themeName: "dark"` on dark pages).
+   */
+  background?: string;
 }
 
 export type RenderOptions = LayoutOptions & SizeOptions & ImageOptions & ThemeOptions;
@@ -278,7 +284,8 @@ function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): stri
   const y0 = Math.floor(bounds.y0);
   const w = Math.ceil(bounds.x1) - x0;
   const h = Math.ceil(bounds.y1) - y0;
-  body[0] = `<rect${attrs({ x: x0 || undefined, y: y0 || undefined, width: "100%", height: "100%", fill: theme.background })}/>`;
+  const canvas = options.background ?? theme.background;
+  body[0] = /^(transparent|none)$/i.test(canvas) ? "" : `<rect${attrs({ x: x0 || undefined, y: y0 || undefined, width: "100%", height: "100%", fill: canvas })}/>`;
   const title = model.title ? `<title>${esc(plainText(parseInline(model.title)))}</title>\n` : "";
   return (
     `<svg xmlns="http://www.w3.org/2000/svg"${attrs({ ...outputSize(w, h, options), viewBox: `${x0} ${y0} ${w} ${h}` })}>\n` +

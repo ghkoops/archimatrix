@@ -13,8 +13,12 @@
  * Each diagram gets controls (all on by default): drag to pan, zoom in / out / reset (also
  * Ctrl or ⌘ + wheel, and pinch), and a link that opens its source in the live editor.
  *
+ * Dark pages: `initialize({ colorScheme: "auto" })` draws diagrams with the `dark` theme while
+ * the page is dark (and redraws them when it changes); `renderOptions: { background: "transparent" }`
+ * shows the page behind them.
+ *
  * Global `archimatrix`: initialize(), run(), render(), renderSvg(), renderAscii(), format(),
- * editorLink().
+ * editorLink(), pageIsDark().
  * The ES module build exports the same names.
  */
 import { format, formatDiagnostics, render, renderAscii, renderSvg, type Diagnostic, type RenderOptions } from "./index.js";
@@ -28,8 +32,16 @@ export interface BrowserConfig {
   responsive: boolean;
   /** Show errors in place of the diagram (default true); otherwise only in the console. */
   showErrors: boolean;
-  /** Passed to the renderer: theme, width, height, scale, measureText. */
+  /** Passed to the renderer: themeName, background, width, height, scale, measureText. */
   renderOptions: RenderOptions;
+  /**
+   * Light or dark diagrams (default `light`): `light` draws the theme the source names; `dark`
+   * draws `darkTheme` instead; `auto` follows the page (see `pageIsDark`) and redraws the
+   * diagrams when the page switches. An explicit `renderOptions.theme` object is always used.
+   */
+  colorScheme: "light" | "dark" | "auto";
+  /** The built-in theme for dark mode (default `dark`). */
+  darkTheme: string;
   /** Drag the diagram to move it (default true). */
   pan: boolean;
   /** Zoom buttons (in, out, reset), Ctrl or ⌘ + wheel, and pinch (default true). */
@@ -51,6 +63,8 @@ const config: BrowserConfig = {
   responsive: true,
   showErrors: true,
   renderOptions: {},
+  colorScheme: "light",
+  darkTheme: "dark",
   pan: true,
   zoom: true,
   editorLink: true,
@@ -60,6 +74,52 @@ const config: BrowserConfig = {
 /** Change the configuration. Call it before the page has loaded to turn off `startOnLoad`. */
 export function initialize(options: Partial<BrowserConfig> = {}): void {
   Object.assign(config, options);
+}
+
+/**
+ * Whether the page is dark: a `dark` / `light` class or a `data-theme` (`data-color-scheme`,
+ * `data-mode`) attribute on `<html>` or `<body>`, else the system setting (prefers-color-scheme).
+ */
+export function pageIsDark(): boolean {
+  if (typeof document === "undefined") return false;
+  for (const el of [document.documentElement, document.body]) {
+    if (!el) continue;
+    if (el.classList.contains("dark")) return true;
+    if (el.classList.contains("light")) return false;
+    const mode = (el.getAttribute("data-theme") ?? el.getAttribute("data-color-scheme") ?? el.getAttribute("data-mode") ?? el.style.colorScheme ?? "").toLowerCase();
+    if (mode.includes("dark")) return true;
+    if (mode.includes("light")) return false;
+  }
+  return typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+const darkNow = () => config.colorScheme === "dark" || (config.colorScheme === "auto" && pageIsDark());
+
+/** The renderer's options for the current colour scheme. */
+function currentRenderOptions(dark: boolean): RenderOptions {
+  return dark && !config.renderOptions.theme ? { ...config.renderOptions, themeName: config.darkTheme } : config.renderOptions;
+}
+
+let watching = false;
+/** With `colorScheme: "auto"`: redraw the rendered diagrams when the page turns dark or light. */
+function watchColorScheme() {
+  if (watching || typeof MutationObserver === "undefined") return;
+  watching = true;
+  let last = pageIsDark();
+  const check = () => {
+    if (config.colorScheme !== "auto") return;
+    const now = pageIsDark();
+    if (now === last) return;
+    last = now;
+    const nodes = Array.from(document.querySelectorAll('[data-processed="true"][data-source]'));
+    for (const el of nodes) el.removeAttribute("data-processed");
+    run({ nodes });
+  };
+  if (typeof matchMedia === "function") matchMedia("(prefers-color-scheme: dark)").addEventListener("change", check);
+  const observer = new MutationObserver(check);
+  for (const el of [document.documentElement, document.body]) {
+    if (el) observer.observe(el, { attributes: true, attributeFilter: ["class", "data-theme", "data-color-scheme", "data-mode", "style"] });
+  }
 }
 
 export interface RunOptions {
@@ -82,6 +142,7 @@ export interface RunResult {
  * A code block inside a `<pre>` replaces the whole `<pre>`.
  */
 export function run(options: RunOptions = {}): RunResult {
+  if (config.colorScheme === "auto") watchColorScheme();
   const result: RunResult = { rendered: 0, failed: [] };
   const nodes = options.nodes ?? document.querySelectorAll(options.querySelector ?? config.selector);
   for (const el of Array.from(nodes)) {
@@ -89,13 +150,15 @@ export function run(options: RunOptions = {}): RunResult {
     const target = el.tagName === "CODE" && el.parentElement?.tagName === "PRE" ? el.parentElement : el;
     if (target.getAttribute("data-processed") === "true") continue;
     const source = dedent(target.getAttribute("data-source") ?? el.textContent ?? "");
-    const { svg, diagnostics } = render(source, config.renderOptions);
+    const dark = darkNow();
+    const { svg, diagnostics } = render(source, currentRenderOptions(dark));
     const warnings = diagnostics.filter((d) => d.severity === "warning");
     if (warnings.length) console.warn(`archimatrix:\n${formatDiagnostics(source, warnings, "diagram.am")}`);
 
     // A <div> keeps its attributes (id, classes); a <pre> becomes a <div> so its styles don't apply.
     const host = target.tagName === "PRE" ? replaceWithDiv(target) : target;
     host.setAttribute("data-processed", "true");
+    host.classList.toggle("archimatrix-dark", dark);
     host.setAttribute("data-source", source);
     if (svg) {
       host.innerHTML = svg;
@@ -179,6 +242,9 @@ const CSS = `
 .archimatrix-toolbar{position:absolute;top:6px;right:6px;display:flex;gap:2px;padding:2px;border-radius:6px;background:rgba(255,255,255,.92);box-shadow:0 1px 3px rgba(0,0,0,.25);opacity:0;transition:opacity .15s}
 .archimatrix-host:hover>.archimatrix-toolbar,.archimatrix-frame:hover>.archimatrix-toolbar,.archimatrix-toolbar:focus-within{opacity:1}
 @media (hover:none){.archimatrix-toolbar{opacity:1}}
+.archimatrix-dark .archimatrix-toolbar{background:rgba(22,27,34,.92);box-shadow:0 1px 3px rgba(0,0,0,.6)}
+.archimatrix-dark .archimatrix-toolbar button,.archimatrix-dark .archimatrix-toolbar a{color:#e6edf3}
+.archimatrix-dark .archimatrix-toolbar button:hover,.archimatrix-dark .archimatrix-toolbar a:hover{background:rgba(255,255,255,.12)}
 .archimatrix-toolbar button,.archimatrix-toolbar a{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:4px;background:none;color:#1f2328;cursor:pointer}
 .archimatrix-toolbar button:hover,.archimatrix-toolbar a:hover{background:rgba(0,0,0,.08)}
 .archimatrix-toolbar button:focus-visible,.archimatrix-toolbar a:focus-visible{outline:2px solid #0969da;outline-offset:-2px}

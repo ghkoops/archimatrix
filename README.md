@@ -103,7 +103,7 @@ archimatrix autocomplete zsh
 
 ## Live editor
 
-Try it online at **[ghkoops.github.io/archimatrix](https://ghkoops.github.io/archimatrix/)** — a browser editor with live SVG preview, error list (click to jump), formatter, the examples, the spec (its examples open in the editor), and downloads as `.am`, SVG, PNG (with scale) and ASCII. Everything renders in the browser.
+Try it online at **[ghkoops.github.io/archimatrix](https://ghkoops.github.io/archimatrix/)** — a browser editor with live SVG preview, error list (click to jump), formatter, the examples, the spec (its examples open in the editor), and downloads as `.am`, SVG, PNG (with scale), PDF (vector, one page the size of the diagram) and ASCII. Everything renders in the browser.
 
 To run it locally or self-host:
 
@@ -240,7 +240,9 @@ archimatrix.initialize({
     ".archimatrix, pre > code.language-archimatrix, pre > code.language-am",
   responsive: true, // SVGs at most as wide as their container
   showErrors: true, // error text in place of a broken diagram
-  renderOptions: {}, // theme, width, height, scale, measureText
+  renderOptions: {}, // themeName, background, width, height, scale, measureText
+  colorScheme: "light", // "dark", or "auto": follow the page (and redraw when it switches)
+  darkTheme: "dark", // built-in theme used in dark mode
   pan: true, // drag to move the diagram
   zoom: true, // zoom buttons, Ctrl/⌘ + wheel, pinch
   editorLink: true, // "Open in the live editor" button
@@ -259,6 +261,14 @@ archimatrix.format(source);
 await archimatrix.editorLink(source); // the editor URL with the source in its hash
 archimatrix.version;
 ```
+
+**Dark pages:** `colorScheme: "auto"` draws the diagrams with `darkTheme` while the page is dark, and redraws them when it switches. The page counts as dark with a `dark` class or a `data-theme` / `data-color-scheme` / `data-mode` attribute containing `dark` on `<html>` or `<body>` (`light` there means light), otherwise when the system is set to dark (`prefers-color-scheme`); `archimatrix.pageIsDark()` tells. Add `renderOptions: { background: "transparent" }` to show the page's own background behind the diagram:
+
+```js
+archimatrix.initialize({ colorScheme: "auto", renderOptions: { background: "transparent" } });
+```
+
+Use a built-in theme for dark mode rather than recolouring a light one: a theme also sets the Petri subnet fill, the palette and its tints, and the title block.
 
 The editor link carries the source in the URL's hash (`#source=`: deflate-compressed, base64url; `#text=`: plain base64url in browsers without `CompressionStream`), so it never reaches a server. The editor replaces its text with it as one undoable step (Ctrl / ⌘ + Z brings the previous text back).
 

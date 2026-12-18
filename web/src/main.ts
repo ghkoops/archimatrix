@@ -3426,7 +3426,25 @@ async function svgToPng(svg: string, factor: number): Promise<Blob> {
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG export failed"))), "image/png"));
 }
 
-const FORMAT_NAMES: Record<string, string> = { am: ".am source", svg: "SVG", png: "PNG", txt: "ASCII art" };
+const FORMAT_NAMES: Record<string, string> = { am: ".am source", svg: "SVG", png: "PNG", pdf: "PDF", txt: "ASCII art" };
+
+type PdfExporter = { svgToPdf(svg: string, title: string): Promise<Blob> };
+let pdfExporter: Promise<PdfExporter> | null = null;
+
+/** The PDF exporter (pdf.js, a bundle of its own): loaded on the first PDF export. */
+function loadPdfExporter(): Promise<PdfExporter> {
+  pdfExporter ??= new Promise<PdfExporter>((resolve, reject) => {
+    const script = Object.assign(document.createElement("script"), { src: "pdf.js" });
+    script.onload = () => resolve((window as unknown as { archimatrixPdf: PdfExporter }).archimatrixPdf);
+    script.onerror = () => {
+      pdfExporter = null;
+      script.remove();
+      reject(new Error("cannot load the PDF exporter"));
+    };
+    document.head.append(script);
+  });
+  return pdfExporter;
+}
 const HAS_ERRORS = "The diagram has errors; fix them first.";
 
 for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-download]")) {
@@ -3444,6 +3462,7 @@ for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-download]"
         const svg = currentSvg();
         if (!svg) return toast(HAS_ERRORS, "error");
         if (kind === "svg") download(new Blob([svg], { type: "image/svg+xml" }), name);
+        else if (kind === "pdf") download(await (await loadPdfExporter()).svgToPdf(svg, diagramTitle(doc()) ?? name), name);
         else download(await svgToPng(svg, pngScale), name);
       }
       toast(`Downloaded ${name}`);

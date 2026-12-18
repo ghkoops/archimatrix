@@ -35,3 +35,13 @@ describe("editor link", () => {
     expect(await decode(url)).toBe("diagram fmc-block\n");
   });
 });
+
+describe("background option", () => {
+  const src = "diagram fmc-block\nagent a\n";
+  it("leaves the canvas out for transparent, and sets another colour", () => {
+    expect(render(src).svg).toMatch(/<rect width="100%" height="100%" fill="#ffffff"\/>/);
+    expect(render(src, { background: "transparent" }).svg).not.toMatch(/height="100%"/);
+    expect(render(src, { background: "none" }).svg).not.toMatch(/height="100%"/);
+    expect(render(src, { themeName: "dark", background: "#123456" }).svg).toMatch(/height="100%" fill="#123456"/);
+  });
+});

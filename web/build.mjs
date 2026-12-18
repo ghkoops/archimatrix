@@ -15,12 +15,15 @@ export async function buildWeb() {
 
   // The page (app.js) and the render worker (worker.js), each with the library bundled in.
   await build({
-    entryPoints: { app: join(web, "src/main.ts"), worker: join(web, "src/worker.ts") },
+    // pdf.js: the PDF exporter (jsPDF, svg2pdf.js), loaded on the first PDF export.
+    entryPoints: { app: join(web, "src/main.ts"), worker: join(web, "src/worker.ts"), pdf: join(web, "src/pdf.ts") },
     bundle: true,
     minify: true,
     sourcemap: true,
     format: "iife",
     target: "es2022",
+    // jsPDF's optional extras (HTML and canvas rendering), never used by the PDF export.
+    external: ["html2canvas", "canvg", "dompurify"],
     platform: "browser",
     outdir: out,
     // Shown in the top bar.
