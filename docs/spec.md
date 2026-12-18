@@ -776,6 +776,7 @@ theme corp: dark {
 - The name may not be a built-in theme's (`theme dark: pastel` is an error), and a name without a parent must be a built-in theme.
 - An own theme lives in its diagram: it cannot be shared between files yet.
 - The editor's **Theme** menu and the CLI's `--theme` change the built-in theme an own theme starts from; its name and block stay.
+- The editor's **Theme configurator** (Theme menu) builds an own theme with a live preview: pick the theme it starts from, generate the palette from one colour (its shades, or analogous, complementary or triadic hues) or from a pasted colour scale (any text with hex colours, e.g. CSS variables), and set the keys and every palette colour. It writes only what differs from the starting theme, keeps the theme's kind blocks, and replaces the source's `theme` line as one undoable edit.
 
 ### Classes
 

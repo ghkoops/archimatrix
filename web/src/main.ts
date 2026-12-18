@@ -4,6 +4,7 @@ import { parse } from "../../src/syntax/parser.js";
 import type { ThemeDecl } from "../../src/syntax/ast.js";
 import { idAt, occurrences, rename } from "./rename.js";
 import { toggleNotation } from "./notation.js";
+import { openThemeConfigurator } from "./themedialog.js";
 import { complete, filter, flagsFor, setPalette, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
@@ -3563,6 +3564,10 @@ function buildThemeMenu() {
     li.append(item);
     ul.append(li);
     return item;
+  });
+  $("theme-config-open").addEventListener("click", () => {
+    closeMenus();
+    openThemeConfigurator({ doc, apply: applySourceEdits, toast });
   });
   $("theme-menu-btn").addEventListener("click", () => {
     const decl = ownTheme(doc());
