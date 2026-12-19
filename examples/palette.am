@@ -30,7 +30,7 @@ storage error     "error\nfailure, critical"          .error
 
 // ---------------------------------------------------------------- the rest
 agent   muted     "muted\noptional, external, legacy" .muted
-agent   transient "transient\nchanges at run time"    variant .transient
+storage transient "transient\nchanges at run time"    variant .transient
 agent   plain     "no palette\ntheme default"
 agent   inline    "inline colours\nstroke: accent; fill: info-soft" { stroke: accent; fill: info-soft }
 
@@ -43,4 +43,4 @@ primary   ->  info      .info
 secondary ->  success   .success
 tertiary  ->  warning   .warning
 accent    ->  error     .error
-muted     -o- transient .transient
+muted     ->  transient .transient

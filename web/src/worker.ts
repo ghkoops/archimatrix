@@ -1,4 +1,4 @@
-import { render, renderAscii, type Diagnostic } from "../../src/index.js";
+import { render, renderAscii, type Box, type Diagnostic, type ScopeGrid } from "../../src/index.js";
 import { describe, type SourceMap } from "./sourcemap.js";
 
 export type { SourceMap, SourceAttr } from "./sourcemap.js";
@@ -30,6 +30,19 @@ export interface RenderResult {
   map: SourceMap | null;
   /** The theme's named colours (`primary`, `error-soft`, …), for suggestions and swatches. */
   palette: Record<string, string>;
+  /** Where things are in the picture (diagram coordinates), for editing on the canvas; null on errors. */
+  geometry: Geometry | null;
+}
+
+export interface Geometry {
+  /** Node boxes by id. */
+  boxes: Record<string, Box>;
+  /** Matrix tracks per scope ("" = the diagram). */
+  grids: Record<string, ScopeGrid>;
+  /** Edge paths by edge index (SVG data-edge). */
+  routes: Record<number, { x: number; y: number }[]>;
+  /** Centre lines of the gaps and paddings. */
+  lanes: { x: number[]; y: number[] };
 }
 
 // The worker's global scope (typed here so the file also checks against the DOM lib).
@@ -41,7 +54,15 @@ const scope = self as unknown as {
 scope.onmessage = (e) => {
   const { id, text, ascii } = e.data;
   const t0 = performance.now();
-  const { svg, diagnostics, theme } = render(text);
+  const { svg, diagnostics, theme, layout, routes } = render(text);
   const ms = performance.now() - t0;
-  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, ...describe(text), ms, palette: theme.palette ?? {} });
+  const geometry: Geometry | null = layout
+    ? {
+        boxes: Object.fromEntries(layout.boxes),
+        grids: Object.fromEntries([...layout.grids].map(([k, g]) => [k ?? "", g])),
+        routes: Object.fromEntries(routes.map((r) => [r.index, r.points])),
+        lanes: layout.lanes,
+      }
+    : null;
+  scope.postMessage({ id, text, svg, diagnostics, ascii: ascii ? renderAscii(text).text : null, ...describe(text), ms, palette: theme.palette ?? {}, geometry });
 };

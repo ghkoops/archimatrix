@@ -115,7 +115,7 @@ A leaf node keeps the nominal size of its span and is centered in its area. A ro
 ## Nodes
 
 ```
-agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class …] [{ … }]
+agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [.class …] [{ … }]
 storage <id> ["Label"] [stacked] [variant] [.class …] [{ … }]
 channel <id> ["Label"] [.class …] [{ … }]
 ```
@@ -128,7 +128,7 @@ The label defaults to the id.
 |---|---|---|
 | `human [left\|right\|top\|bottom]` | stick figure next to the label on the given side; default `top` (`left` on compound nodes); agents only | human agent |
 | `stacked` | second outline offset behind the box | multiple instances |
-| `variant` | dashed outline | structure variance (block diagrams only) |
+| `variant` | dashed outline | structure variance (block diagrams, storages only) |
 
 FMC shapes (following the [FMC block diagram reference sheet](https://www.fmc-modeling.org/notation_reference)):
 - agent: angular rectangle

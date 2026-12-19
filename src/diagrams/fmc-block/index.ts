@@ -49,6 +49,10 @@ export const fmcBlock: DiagramType = {
       if (node.kind === "storage" && node.flags.includes("human")) {
         out.push(error(`Only agents can be human ("${node.id}" is a storage)`, node.idLoc));
       }
+      // Structure variance: storages that hold changing structure, never agents.
+      if (node.kind === "agent" && node.flags.includes("variant")) {
+        out.push(error(`Only storages can be variant ("${node.id}" is an agent)`, node.idLoc));
+      }
       if (node.table && node.kind !== "storage") {
         out.push(error(`Only storages can have a table ("${node.id}" is an agent)`, node.table.loc));
       }

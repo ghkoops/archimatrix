@@ -65,6 +65,22 @@ export interface LayoutResult {
   ellipses: { x: number; y: number; dir: EllipsisDir }[];
   /** Null without a title or with `style title { display: none }`. */
   title: { text: string; x: number; y: number; fontSize: number; style: Style } | null;
+  /**
+   * Track geometry of every scope's matrix (key: the scope node's id, null for the diagram):
+   * column left edges and widths, row top edges and heights, and the scope's gaps. For editors.
+   */
+  grids: Map<string | null, ScopeGrid>;
+}
+
+export interface ScopeGrid {
+  x: number[];
+  w: number[];
+  y: number[];
+  h: number[];
+  gapX: number;
+  gapY: number;
+  /** The scope's content box (inside its padding). */
+  box: Box;
 }
 
 interface Sizing {
@@ -478,6 +494,7 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
    */
   type Owned = { lanesX: number[]; lanesY: number[]; headers: Box[]; ellipses: LayoutResult["ellipses"] };
   const owned = new Map<string, Owned>();
+  const grids: LayoutResult["grids"] = new Map();
   const own = (key: string): Owned => {
     let o = owned.get(key);
     if (!o) owned.set(key, (o = { lanesX: [], lanesY: [], headers: [], ellipses: [] }));
@@ -1081,6 +1098,16 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
     const rowH = spread(t.rowH, h - t.height, t.dotRows);
     const colX = offsets(colW, x + t.sizing.padding, t.sizing.gapX);
     const rowY = offsets(rowH, y + t.sizing.padding, t.sizing.gapY, t.gapBefore);
+    const p0 = t.sizing.padding;
+    grids.set("id" in scope ? (scope as ModelNode).id : null, {
+      x: colX,
+      w: colW,
+      y: rowY,
+      h: rowH,
+      gapX: t.sizing.gapX,
+      gapY: t.sizing.gapY,
+      box: { x: x + p0, y: y + p0, w: w - 2 * p0, h: h - 2 * p0 },
+    });
     const o = own("id" in scope ? (scope as ModelNode).id : "");
     o.lanesX.push(x + t.sizing.padding / 2, x + w - t.sizing.padding / 2);
     o.lanesY.push(y + t.sizing.padding / 2, y + h - t.sizing.padding / 2);
@@ -1214,7 +1241,9 @@ export function layoutModel(model: Model, options: LayoutOptions = {}, diagnosti
   }
   headers.push(...outside.values(), ...qualifiers);
 
-  return { width: root.width, height: root.height + titleH, boxes, styles, labels, radii, shapes, lanes, headers, ellipses, tables, title, partitions, symbols };
+  // Grids of scopes that were laid out again inside a re-placed compound are already replaced.
+  for (const key of grids.keys()) if (key !== null && !boxes.has(key)) grids.delete(key);
+  return { width: root.width, height: root.height + titleH, boxes, styles, labels, radii, shapes, lanes, headers, ellipses, tables, title, partitions, symbols, grids };
 }
 
 /** Symbol box, kind and direction of every ER relation node (see `LayoutResult.symbols`). */

@@ -56,8 +56,11 @@ describe("live editor autocompletion", () => {
   });
 
   it("finds proposals by their description", () => {
-    const r = complete(BLOCK + "agent x ", (BLOCK + "agent x ").length)!;
+    const r = complete(BLOCK + "storage x ", (BLOCK + "storage x ").length)!;
     expect(filter(r.items, "dashed").map((i) => i.label)).toEqual(["variant"]);
+    // Agents are never variant (structure variance lives in storages).
+    const a = complete(BLOCK + "agent x ", (BLOCK + "agent x ").length)!;
+    expect(filter(a.items, "dashed")).toEqual([]);
   });
 });
 

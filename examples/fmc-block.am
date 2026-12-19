@@ -14,7 +14,7 @@ layout {
 }
 
 // ---------------------------------------------------------------- nodes
-// agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class …] [{ … }]
+// agent   <id> ["Label"] [human [left|right|top|bottom]] [stacked] [.class …] [{ … }]
 // storage <id> ["Label"] [stacked] [variant] [.class …] [{ … }]
 // Icons: { icon: <Lucide name, lucide.dev/icons>; icon-position: top|bottom|left|right (next to the label)
 //          or top left|bottom right|center … (inside); icon-size: 24 }, or a picture: { image: "logo.png" }

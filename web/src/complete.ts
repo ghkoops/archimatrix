@@ -56,8 +56,8 @@ const KINDS: Record<string, { types: DiagramType[]; detail: string; doc: string;
   agent: {
     types: ["fmc-block"],
     detail: "active component (rectangle)",
-    doc: 'agent <id> ["Label"] [human [left|right|top|bottom]] [stacked] [variant] [.class] [{ … }]\nA block with child nodes and its own layout is a compound agent.',
-    flags: ["human", "stacked", "variant"],
+    doc: 'agent <id> ["Label"] [human [left|right|top|bottom]] [stacked] [.class] [{ … }]\nA block with child nodes and its own layout is a compound agent.',
+    flags: ["human", "stacked"],
   },
   storage: {
     types: ["fmc-block"],

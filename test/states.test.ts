@@ -158,6 +158,7 @@ describe("fmc-state", () => {
     expect(errors(`diagram fmc-er\nentity a variant\n`)).toEqual([msg]);
     expect(errors(`diagram fmc-petri\nplace p variant\n`)).toEqual([msg]);
     expect(errors(`diagram fmc-block\nstorage s variant\n`)).toEqual([]);
+    expect(errors(`diagram fmc-block\nagent a variant\n`)).toEqual(['Only storages can be variant ("a" is an agent)']);
   });
 
   it("still rejects self-loops in block diagrams", () => {

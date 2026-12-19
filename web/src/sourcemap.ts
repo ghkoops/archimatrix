@@ -41,6 +41,12 @@ export interface SourceMap {
     partition: boolean;
     /** One arc of an arc chain or list (the range is its hop). */
     chain: boolean;
+    /** The operator as the model has it (`<R-` becomes `-R>` with the ends swapped). */
+    op: string;
+    /** The operator as written, and where; null when it can't be found (partitions). */
+    opText: { start: number; end: number; text: string } | null;
+    /** Each end as written (model order: from, to): id, port, and the range of `id[.side[_n]]`. */
+    ends: { id: string; side: string | null; offset: number | null; start: number; end: number }[];
   }[];
   /** Node ids in layout matrices (a template's cells once per instance, with the template's offsets). */
   cells: { id: string; start: number; end: number }[];
@@ -101,6 +107,16 @@ export function describe(text: string): { stats: { type: string; nodes: number; 
           classes: e.classes.map((name, i) => ({ name, start: e.classLocs[i]!.start.offset, end: e.classLocs[i]!.end.offset })),
           partition: e.partition !== undefined,
           chain: e.chain === true,
+          op: e.op,
+          opText: (() => {
+            if (e.partition !== undefined) return null;
+            const a = Math.min(e.from.loc.end.offset, e.to.loc.end.offset);
+            const b = Math.max(e.from.loc.start.offset, e.to.loc.start.offset);
+            if (b <= a) return null;
+            const m = /<->|<-|->|-o-|-[Rr]>|<[Rr]-|--/.exec(text.slice(a, b));
+            return m ? { start: a + m.index, end: a + m.index + m[0].length, text: m[0] } : null;
+          })(),
+          ends: [e.from, e.to].map((p) => ({ id: p.id, side: p.side, offset: p.offset, start: p.loc.start.offset, end: p.loc.end.offset })),
         })),
         layouts: [model, ...model.nodes.values()].flatMap((scope) =>
           scope.layout

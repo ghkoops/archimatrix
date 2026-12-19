@@ -34,6 +34,7 @@
       <symbol id="i-fit" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V5a1 1 0 011-1h4M15 4h4a1 1 0 011 1v4M20 15v4a1 1 0 01-1 1h-4M9 20H5a1 1 0 01-1-1v-4"/><circle cx="12" cy="12" r="3"/></g></symbol>
       <symbol id="i-minus" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13H5v-2h14v2z"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path fill="currentColor" d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+      <symbol id="i-swap" viewBox="0 0 24 24"><path fill="currentColor" d="M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z" /></symbol>
       <symbol id="i-pan" viewBox="0 0 24 24"><path fill="currentColor" d="M10 9h4V6h3l-5-5-5 5h3v3zm-1 1H6V7l-5 5 5 5v-3h3v-4zm14 2l-5-5v3h-3v4h3v3l5-5zm-9 3h-4v3H7l5 5 5-5h-3v-3z"/></symbol>
       <symbol id="i-expand-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></g></symbol>
       <symbol id="i-collapse-full" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10h-6V4M4 14h6v6M14 10l6.5-6.5M10 14l-6.5 6.5"/></g></symbol>
@@ -193,7 +194,10 @@
               <button role="tab" id="tab-preview" data-tab="preview" aria-selected="true" aria-controls="panel-preview">Preview</button>
               <button role="tab" id="tab-ascii" data-tab="ascii" aria-selected="false" aria-controls="panel-ascii" tabindex="-1">ASCII</button>
             </div>
-            <span class="mono-sm muted hint">Drag to pan · Scroll to zoom</span>
+            <div class="subheader-tools">
+              <span class="mono-sm muted hint">Drag nodes to move · drag the background to pan · scroll to zoom</span>
+              <button id="add-node" class="btn btn-sm" type="button" title="Add a node: pick its kind, then click an empty cell of the diagram"><svg class="icon"><use href="#i-plus" /></svg><span>Add node</span></button>
+            </div>
           </div>
 
           <div role="tabpanel" id="panel-preview" class="canvas" aria-labelledby="tab-preview">
@@ -203,6 +207,7 @@
               <button type="button" id="ctx-id" class="ctx-id" title="Copy the id to the clipboard"><span id="ctx-id-text"></span><svg class="icon"><use href="#i-copy" /></svg></button>
               <button type="button" data-act="label"><svg class="icon"><use href="#i-edit" /></svg><span>Label</span></button>
               <button type="button" data-act="move" data-for="node"><svg class="icon"><use href="#i-pan" /></svg><span>Move</span></button>
+              <button type="button" data-act="type" data-for="edge" title="Change the kind of edge, or reverse it"><svg class="icon"><use href="#i-swap" /></svg><span>Type</span></button>
               <button type="button" data-act="style"><svg class="icon"><use href="#i-palette" /></svg><span>Style</span></button>
               <span class="ctx-sep" aria-hidden="true"></span>
               <button type="button" data-act="def" title="Select the declaration in the source"><svg class="icon"><use href="#i-code" /></svg><span>Def</span></button>

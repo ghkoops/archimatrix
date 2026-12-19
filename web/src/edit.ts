@@ -201,7 +201,8 @@ export function setAttr(text: string, decl: { from: number; end: number; attrs: 
     });
   }
   const line = `${key}: ${value}`;
-  if (own.length) return [{ start: own[0]!.start, end: own[0]!.end, text: line }];
+  // Keep the `;` the attribute's range may end with.
+  if (own.length) return [{ start: own[0]!.start, end: own[0]!.end - (text[own[0]!.end - 1] === ";" ? 1 : 0), text: line }];
   if (!block) return [{ start: decl.end, end: decl.end, text: ` { ${line} }` }];
   const inner = text.slice(block.open + 1, block.close);
   if (inner.includes("\n")) {
@@ -252,14 +253,42 @@ export function cellsOf(layout: MapLayout, id: string): [number, number][] {
   return layout.rows.flatMap((r, i) => r.cells.flatMap((c, j): [number, number][] => (c.id === id ? [[i, j]] : [])));
 }
 
-/** Edits that write `grid` over the layout's rows (aligned columns; extra rows appended). */
-export function writeGrid(text: string, layout: MapLayout, grid: Grid): Edit[] {
+/** A grid as text rows, columns aligned. */
+function gridLines(grid: Grid): (r: string[]) => string {
   const n = Math.max(...grid.map((r) => r.length));
   const w = Array.from({ length: n }, (_, c) => Math.max(...grid.map((r) => (r[c] ?? ".").length)));
-  const line = (r: string[]) =>
+  return (r: string[]) =>
     Array.from({ length: n }, (_, c) => (r[c] ?? ".").padEnd(w[c]!))
       .join("  ")
       .trimEnd();
+}
+
+/**
+ * A new `layout { … }` for a scope that has none (`owner` null: the diagram, after its
+ * `diagram` line; else first thing in the node's block).
+ */
+export function addLayout(text: string, map: SourceMap, owner: string | null, grid: Grid): Edit[] {
+  const line = gridLines(grid);
+  const block = (indent: string) => [`${indent}layout {`, ...grid.map((r) => `${indent}  ${line(r)}`), `${indent}}`].join("\n");
+  if (owner === null) {
+    const m = /^[ \t]*diagram\b[^\n]*/m.exec(text);
+    if (!m) return [];
+    const at = m.index + m[0].length;
+    return [{ start: at, end: at, text: `\n${block("")}` }];
+  }
+  const node = map.nodes.find((n) => n.id === owner);
+  const b = node && blockOf(text, node.idEnd, node.end);
+  if (!node || !b) return [];
+  const inner = `${indentAt(text, node.start)}  `;
+  // Something after `{` on its line (`{ agent d`): it moves to the next line.
+  const rest = /^[ \t]*/.exec(text.slice(b.open + 1))![0];
+  const more = /^[^\n]/.test(text.slice(b.open + 1 + rest.length));
+  return [{ start: b.open + 1, end: b.open + 1 + rest.length, text: `\n${block(inner)}${more ? `\n${inner}` : ""}` }];
+}
+
+/** Edits that write `grid` over the layout's rows (aligned columns; extra rows appended). */
+export function writeGrid(text: string, layout: MapLayout, grid: Grid): Edit[] {
+  const line = gridLines(grid);
   const edits: Edit[] = layout.rows.map((r, i) => ({
     start: r.start,
     end: r.end,
@@ -735,4 +764,146 @@ export function setTheme(text: string, name: string): Edit[] {
   const at = header ? header.index + header[0].length : 0;
   const nl = header && !header[1] ? "\n" : "";
   return [{ start: at, end: at, text: `${nl}theme ${name}\n` }];
+}
+
+// ------------------------------------------------------------------ canvas editing
+
+/** Where a new declaration in `parent` (null: the diagram) goes: after its last node, else before its block's `}`. */
+function declarationPoint(text: string, map: SourceMap, parent: string | null): { at: number; indent: string; lead: string } | null {
+  const siblings = map.nodes.filter((n) => n.parent === parent && !n.inline);
+  if (siblings.length) {
+    const last = siblings.reduce((a, b) => (b.end > a.end ? b : a));
+    return { at: lineEnd(text, last.end), indent: indentAt(text, last.start), lead: "\n" };
+  }
+  if (parent === null) {
+    // Before the first edge, else at the end.
+    const first = map.edges.filter((e) => !e.partition).sort((a, b) => a.start - b.start)[0];
+    if (first) return { at: lineStart(text, first.start), indent: indentAt(text, first.start), lead: "" };
+    return { at: text.length, indent: "", lead: text.endsWith("\n") || !text ? "" : "\n" };
+  }
+  const owner = map.nodes.find((n) => n.id === parent);
+  const block = owner && blockOf(text, owner.idEnd, owner.end);
+  if (!owner || !block) return null;
+  return { at: lineStart(text, block.close), indent: `${indentAt(text, owner.start)}  `, lead: "" };
+}
+
+/** Declare a node (`kind id "Label"`) in `parent`'s scope. Place it in a matrix with `writeGrid`. */
+export function addNode(text: string, map: SourceMap, node: { kind: string; id: string; label: string | null; parent: string | null }): Edit[] {
+  const p = declarationPoint(text, map, node.parent);
+  if (!p) return [];
+  const decl = `${node.kind} ${node.id}${node.label === null ? "" : ` "${node.label.replace(/(["\\])/g, "\\$1")}"`}`;
+  return [{ start: p.at, end: p.at, text: p.lead ? `${p.lead}${p.indent}${decl}` : `${p.indent}${decl}\n` }];
+}
+
+/** Add an edge `from op to` after the last edge (else at the end). */
+export function addEdge(text: string, map: SourceMap, edge: { from: string; op: string; to: string }): Edit[] {
+  const line = `${edge.from} ${edge.op} ${edge.to}`;
+  const edges = map.edges.filter((e) => !e.partition);
+  if (edges.length) {
+    const last = edges.reduce((a, b) => (b.end > a.end ? b : a));
+    return [{ start: lineEnd(text, last.end), end: lineEnd(text, last.end), text: `\n${indentAt(text, last.start)}${line}` }];
+  }
+  return [{ start: text.length, end: text.length, text: `${text.endsWith("\n") || !text ? "" : "\n"}${line}\n` }];
+}
+
+/** The operator for the same edge written the other way round (`a -> b` = `b <- a`). */
+export const MIRROR_OP: Record<string, string> = { "->": "<-", "<-": "->", "-R>": "<R-", "<R-": "-R>", "<->": "<->", "-o-": "-o-", "--": "--" };
+
+/** Is the edge written to-end first (e.g. `b <R- a`, which the model holds as `a -R> b`)? */
+const writtenReversed = (edge: MapEdge) => edge.ends.length === 2 && edge.ends[0]!.start > edge.ends[1]!.start;
+
+/** Change an edge's operator; `op` is meant from the model's `from` to its `to`. Not on arc chains. */
+export function setEdgeOp(text: string, edge: MapEdge, op: string): Edit[] {
+  if (edge.chain || !edge.opText) return [];
+  const written = writtenReversed(edge) ? MIRROR_OP[op]! : op;
+  return written === edge.opText.text ? [] : [{ start: edge.opText.start, end: edge.opText.end, text: written }];
+}
+
+/** Swap an edge's ends (`a -> b` becomes `b -> a`). Not on arc chains. */
+export function reverseEdge(text: string, edge: MapEdge): Edit[] {
+  if (edge.chain || edge.ends.length !== 2) return [];
+  const [a, b] = edge.ends as [MapEdge["ends"][number], MapEdge["ends"][number]];
+  return [
+    { start: a.start, end: a.end, text: text.slice(b.start, b.end) },
+    { start: b.start, end: b.end, text: text.slice(a.start, a.end) },
+  ];
+}
+
+const PORT = /\.(top|bottom|left|right)(_\d+)?$/;
+
+/**
+ * Set one end of an edge (0: the model's `from`, 1: its `to`): the node it attaches to (null:
+ * keep) and the port, `side` with `offset` percent along it (50 or null: the side's center;
+ * side null: no port, attached automatically). Not on arc chains.
+ */
+export function setEdgeEnd(text: string, edge: MapEdge, end: 0 | 1, node: string | null, side: string | null, offset: number | null): Edit[] {
+  const e = edge.ends[end];
+  if (edge.chain || !e) return [];
+  const written = text.slice(e.start, e.end);
+  const id = node ?? written.replace(PORT, "");
+  const pct = offset === null || offset === 50 ? "" : `_${Math.round(Math.min(100, Math.max(0, offset)))}`;
+  const next = side ? `${id}.${side}${pct}` : id;
+  return next === written ? [] : [{ start: e.start, end: e.end, text: next }];
+}
+
+/** The attribute block of an edge, for setAttr. */
+export const edgeDecl = (edge: MapEdge) => ({ from: edge.after, end: edge.end, attrs: edge.attrs });
+
+/** The attribute block of a node, for setAttr. */
+export const nodeDecl = (node: MapNode) => ({ from: node.idEnd, end: node.end, attrs: node.attrs });
+
+/**
+ * Set a node's alignment to `value` (`api top`), replacing all its `align` / `align-*`
+ * attributes; null removes them all.
+ */
+export function setAlign(text: string, node: MapNode, value: string | null): Edit[] {
+  const decl = nodeDecl(node);
+  const own = node.attrs.filter((a) => /^align(-|$)/.test(a.key) && a.start >= decl.from && a.end <= decl.end);
+  if (!own.length) return value === null ? [] : setAttr(text, decl, "align", value);
+  if (value === null) {
+    // One key at a time would leave an empty `{ }`: drop the block when nothing else is in it.
+    const block = blockOf(text, decl.from, decl.end);
+    if (block) {
+      const inner = own.reduce((s, a) => s.replace(text.slice(a.start, a.end), ""), text.slice(block.open + 1, block.close));
+      if (/^[\s;]*$/.test(inner.replace(/\/\/.*$/gm, ""))) {
+        let s = block.open;
+        while (s > decl.from && (text[s - 1] === " " || text[s - 1] === "\t")) s--;
+        return [{ start: s, end: block.close + 1, text: "" }];
+      }
+    }
+    return own.flatMap((a) => setAttr(text, { ...decl, attrs: [a] }, a.key, null));
+  }
+  const keep = own.find((a) => a.key === "align") ?? own[0]!;
+  const end = keep.start + text.slice(keep.start, keep.end).trimEnd().replace(/;$/, "").length;
+  return [
+    { start: keep.start, end, text: `align: ${value}` },
+    ...own.filter((a) => a !== keep).flatMap((a) => setAttr(text, { ...decl, attrs: [a] }, a.key, null)),
+  ];
+}
+
+/**
+ * Set several attributes of one declaration in one go: each key is written into the result of
+ * the previous one (setAttr per key on the same text would open a `{ }` block for each, or
+ * overlap when removing neighbours). Null removes a key. One edit over the declaration.
+ */
+export function setAttrs(text: string, decl: { from: number; end: number; attrs: SourceAttr[] }, values: [string, string | null][]): Edit[] {
+  let cur = text;
+  let d = { ...decl, attrs: decl.attrs.map((a) => ({ ...a })) };
+  for (const [key, value] of values) {
+    const edits = setAttr(cur, d, key, value).sort((a, b) => b.start - a.start);
+    if (!edits.length) continue;
+    cur = applyEdits(cur, edits);
+    // Move the declaration's offsets past each edit (latest first, so earlier offsets stay valid).
+    for (const e of edits) {
+      const delta = e.text.length - (e.end - e.start);
+      const shift = (p: number) => (p >= e.end ? p + delta : p > e.start ? e.start : p);
+      d = { from: shift(d.from), end: shift(d.end), attrs: d.attrs.map((a) => ({ ...a, start: shift(a.start), end: shift(a.end) })) };
+    }
+    // A removed attribute is gone; a new one is found again by its key.
+    d.attrs = d.attrs.filter((a) => a.end > a.start && cur.slice(a.start, a.end).startsWith(a.key));
+    const added = new RegExp(String.raw`(?<![\w-])${key}\s*:[^;}\n]*;?`).exec(cur.slice(d.from, d.end));
+    if (value !== null && added && !d.attrs.some((a) => a.key === key)) d.attrs.push({ key, start: d.from + added.index, end: d.from + added.index + added[0].length });
+  }
+  if (cur === text) return [];
+  return [{ start: decl.from, end: decl.end, text: cur.slice(decl.from, d.end) }];
 }

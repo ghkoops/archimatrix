@@ -3,7 +3,7 @@ import { buildModel, type Model, type ModelNode, type TitleBlock, styleScopes } 
 import { AmError, error, hasErrors, warning, type Diagnostic } from "./diagnostics.js";
 import { iconBox, isCircle, sequenceLayout, isSmall, layoutModel, type Box, type LayoutOptions, type LayoutResult } from "./layout/grid.js";
 import { lucideIcon, iconSvg } from "./icons.js";
-import { routeEdges } from "./layout/route.js";
+import { routeEdges, type RoutedEdge } from "./layout/route.js";
 import { applyAttrs, defaultTheme, resolveStyle, type Style, type Theme } from "./render/theme.js";
 import { themeOf } from "./render/themes.js";
 import { sketchSvg } from "./render/sketch.js";
@@ -123,11 +123,25 @@ export function compile(source: string, options: RenderOptions = {}): CompileRes
   return { model, layout, diagnostics, theme };
 }
 
+/** What `render` returns: the SVG (null on errors), and for editors the layout and edge paths. */
+export interface RenderResult {
+  svg: string | null;
+  diagnostics: Diagnostic[];
+  theme: Theme;
+  /** Boxes and matrix geometry; null on errors. */
+  layout: LayoutResult | null;
+  /** Each edge's path by its index in the model (SVG `data-edge`); empty on errors. */
+  routes: { index: number; points: { x: number; y: number }[] }[];
+}
+
 /** Render to SVG. Returns diagnostics instead of throwing; `svg` is null on errors. */
-export function render(source: string, options: RenderOptions = {}): { svg: string | null; diagnostics: Diagnostic[]; theme: Theme } {
+export function render(source: string, options: RenderOptions = {}): RenderResult {
   const { model, layout, diagnostics, theme } = compile(source, options);
-  if (!model || !layout || hasErrors(diagnostics)) return { svg: null, diagnostics, theme };
-  return { svg: toSvg(model, layout, { ...options, theme }), diagnostics, theme };
+  if (!model || !layout || hasErrors(diagnostics)) return { svg: null, diagnostics, theme, layout: null, routes: [] };
+  const out: { routes?: RoutedEdge[] } = {};
+  const svg = toSvg(model, layout, { ...options, theme }, out);
+  const routes = (out.routes ?? []).map((r) => ({ index: model.edges.indexOf(r.edge), points: r.points.map((p) => ({ x: p.x, y: p.y })) }));
+  return { svg, diagnostics, theme, layout, routes };
 }
 
 /**
@@ -214,13 +228,14 @@ function placeTitleBlock(
 /** Space kept between content outside the layout (e.g. edge labels) and the canvas border. */
 const CANVAS_MARGIN = 8;
 
-function toSvg(model: Model, layout: LayoutResult, options: RenderOptions): string {
+function toSvg(model: Model, layout: LayoutResult, options: RenderOptions, out?: { routes?: RoutedEdge[] }): string {
   const theme = options.theme ?? defaultTheme;
   const type = getDiagramType(model.type)!;
   const bounds = { x0: 0, y0: 0, x1: layout.width, y1: layout.height };
   /** Drawn areas outside node boxes (labels, markers): the title block must not cover them. */
   const extents: Box[] = [];
   const routes = routeEdges(model, layout.boxes, layout.lanes, layout.headers, layout.shapes, layout.radii, layout.symbols);
+  if (out) out.routes = routes;
   const ctx: RenderContext = {
     model,
     layout,
@@ -306,7 +321,7 @@ export type { Theme, Style } from "./render/theme.js";
 export type { MeasureText } from "./render/text.js";
 export type { DiagramType, RenderContext } from "./diagrams/registry.js";
 export type { Model, ModelNode } from "./model.js";
-export type { LayoutResult, Box } from "./layout/grid.js";
+export type { LayoutResult, ScopeGrid, Box } from "./layout/grid.js";
 export type * from "./syntax/ast.js";
 
 /**

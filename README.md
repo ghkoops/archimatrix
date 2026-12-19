@@ -105,6 +105,19 @@ archimatrix autocomplete zsh
 
 Try it online at **[ghkoops.github.io/archimatrix](https://ghkoops.github.io/archimatrix/)** — a browser editor with live SVG preview, error list (click to jump), formatter, the examples, the spec (its examples open in the editor), and downloads as `.am`, SVG, PNG (with scale), PDF (vector, one page the size of the diagram) and ASCII. Everything renders in the browser.
 
+### Editing on the canvas
+
+The preview is an editor too. Every change is written into the source as one undoable step, so the text stays the single truth:
+
+- **Select** a node or edge with a click; its context bar has Label, Move, Style, Type (edges), duplicate and delete. **Delete** / **Backspace** removes the selection.
+- **Add:** a selected node shows `+` handles on its sides. Click one for the nodes that fit (from a storage: an agent with `->`, `<-` or `<->`; from an agent: a storage, another agent with `-o-` or `-R>`, a shared channel), placed in the next free cell. Drag a `+` to an empty cell to put it there, or onto another node to add only the edge. **Add node** in the preview header places an unconnected node in the cell you click.
+- **Move:** drag a node to another cell of its layout matrix (rows and columns are added past the edges). In a diagram or compound node without `layout`, the first drag adds a layout matrix with the nodes where they are drawn. Guides show when its sides or center line up with another node; dropping on one writes `align: <node> <side>`, dropping elsewhere removes the node's `align` attributes. Hold Shift to drop without guides. The Style panel's "Align with another node" does the same by picking the node.
+- **Size:** a selected node has handles on its right edge (width), bottom edge (height) and bottom-right corner (both). Dragging writes `min-width` / `min-height` in 10 px steps, or another node's name when the edge reaches that node's size (Shift: no snapping). The box still fills its matrix row and column and grows for its label, so the whole row or column follows. Double-click a handle to go back to automatic. Places, channels, NOPs, relation squares and lanes have no size handles.
+- **Edges:** Type switches the operator among those the two ends allow, or reverses the edge. Drag an end dot along the node's outline to set a port (`a.bottom_25`; 25 % steps, Shift for 5 %), or onto another node to re-attach it. Drag a grip on an inner segment onto a gap or a node's side to write `route-x` / `route-y`. Double-click an end dot or grip to go back to automatic.
+- **Labels:** drag a selected node's label to one of nine positions (`label: top start`, …), an edge's label to a side of its line, a channel circle or relation square to `start`, `middle`, `end` or a bend (`channel-at` / `relation-at`).
+
+Esc cancels a drag, placing or picking.
+
 To run it locally or self-host:
 
 ```

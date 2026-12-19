@@ -5,6 +5,8 @@ import type { ThemeDecl } from "../../src/syntax/ast.js";
 import { idAt, occurrences, rename } from "./rename.js";
 import { toggleNotation } from "./notation.js";
 import { openThemeConfigurator } from "./themedialog.js";
+import { CanvasEditor } from "./canvasedit.js";
+import { OP_NAMES, opsBetween } from "./connect.js";
 import { complete, filter, flagsFor, setPalette, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
@@ -18,6 +20,9 @@ import {
   deleteEdge,
   deleteNode,
   duplicateNode,
+  reverseEdge,
+  setAlign,
+  setEdgeOp,
   labelAt,
   layoutOf,
   moveInGrid,
@@ -179,6 +184,8 @@ let busy: (RenderRequest & { since: number }) | null = null;
 let queued: { text: string; ascii: boolean } | null = null;
 /** Last result shown. */
 let latest: RenderResult | null = null;
+/** Editing on the canvas (set up with the preview's view, below). */
+let canvasEditor: CanvasEditor | undefined;
 
 function startWorker(): Worker {
   const w = new Worker("worker.js");
@@ -1591,7 +1598,7 @@ const panelPreview = $("panel-preview");
 /** A node (`label`: one row of its compact sequence, by label index) or an edge. */
 type CtxTarget = { kind: "node"; id: string; label?: number } | { kind: "edge"; index: number };
 let ctx: CtxTarget | null = null;
-let ctxPanel: "label" | "move" | "style" | null = null;
+let ctxPanel: "label" | "move" | "style" | "type" | null = null;
 /** The Move panel's mode, and the first corner picked in Resize mode. */
 let moveMode: "move" | "resize" = "move";
 let resizeCorner: [number, number] | null = null;
@@ -1627,6 +1634,7 @@ function closeContext() {
   panelFocus = undefined;
   ctxBar.hidden = ctxPop.hidden = true;
   for (const el of preview.querySelectorAll(".am-sel")) el.classList.remove("am-sel");
+  canvasEditor?.redraw();
 }
 
 /** The menu target's entries in the current source map. */
@@ -1663,16 +1671,17 @@ function refreshContext() {
   const where = node ? layoutOf(map, node) : null;
   for (const b of ctxBar.querySelectorAll<HTMLButtonElement>("button")) {
     const act = b.dataset.act!;
-    b.hidden = (b.dataset.for === "node" && !node) || (act === "label" && !!edge?.partition) || (act === "style" && !!edge?.partition);
+    b.hidden = (b.dataset.for === "node" && !node) || (b.dataset.for === "edge" && (!edge || edge.partition)) || (act === "label" && !!edge?.partition) || (act === "style" && !!edge?.partition);
     b.disabled = (act === "move" && !where) || (act === "layout" && !where?.placed);
     b.classList.toggle("active", act === ctxPanel);
-    if (act === "move") b.title = where ? "Move it in the layout matrix" : "No layout matrix in its scope";
+    if (act === "move") b.title = where ? "Move it in the layout matrix" : "No layout matrix in its scope: drag the node on the canvas to add one";
   }
   for (const el of preview.querySelectorAll(".am-sel")) el.classList.remove("am-sel");
   for (const el of preview.querySelectorAll(ctxSelector(ctx))) el.classList.add("am-sel");
   ctxBar.hidden = false;
   renderPanel();
   placeContext();
+  canvasEditor?.redraw();
 }
 
 /** Keep the bar above its element (below it near the top), inside the canvas. */
@@ -1690,8 +1699,10 @@ function placeContext() {
   const h = ctxBar.offsetHeight;
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
   const left = clamp(r.left - p.left + r.width / 2 - w / 2, 8, p.width - w - 8);
-  let top = r.top - p.top - h - 10;
-  if (top < 8) top = Math.min(r.bottom - p.top + 10, p.height - h - 8);
+  // A node's `+` handles stick out 31px: keep them clear.
+  const gap = ctx.kind === "node" && ctx.label === undefined ? 36 : 10;
+  let top = r.top - p.top - h - gap;
+  if (top < 8) top = Math.min(r.bottom - p.top + gap, p.height - h - 8);
   ctxBar.style.left = `${left}px`;
   ctxBar.style.top = `${Math.max(8, top)}px`;
   if (!ctxPop.hidden) {
@@ -1745,6 +1756,7 @@ function runAction(act: string) {
     case "label":
     case "move":
     case "style":
+    case "type":
       ctxPanel = ctxPanel === act ? null : act;
       return refreshContext();
     case "def":
@@ -2399,6 +2411,32 @@ function renderPanel() {
     ctxPop.querySelector(".ctx-link")?.addEventListener("click", () => commit(null));
     return;
   }
+  if (ctxPanel === "type" && edge) {
+    const kind = (id: string) => map.nodes.find((n) => n.id === id)?.kind ?? "";
+    const type = latest?.stats?.type ?? diagramType(text);
+    // `<R-` is `-R>` the other way round: Reverse covers it.
+    const ops = opsBetween(type, kind(edge.from), kind(edge.to)).filter((c, i, all) => c.op !== "<R-" && all.findIndex((x) => x.op === c.op) === i);
+    const head = `<div class="ctx-head"><span>Type of <b>${escapeHtml(edge.from)} → ${escapeHtml(edge.to)}</b></span></div>`;
+    if (edge.chain) {
+      ctxPop.innerHTML = `${head}<p class="ctx-note">This arc is part of an arc chain (<code>a -> b -> c</code>): change its type in the source.</p>`;
+      return;
+    }
+    ctxPop.innerHTML = `${head}<div class="ctx-types" role="radiogroup">${ops
+      .map(
+        (c) =>
+          `<button type="button" role="radio" aria-checked="${c.op === edge.op}" data-op="${escapeHtml(c.op)}"><code>${escapeHtml(c.op)}</code><span>${escapeHtml(OP_NAMES[c.op] ?? c.label)}</span></button>`,
+      )
+      .join("")}${ops.some((c) => c.op === edge.op) ? "" : `<p class="ctx-note">“${escapeHtml(edge.op)}” does not fit a ${escapeHtml(kind(edge.from))} and a ${escapeHtml(kind(edge.to))}.</p>`}</div>
+      <button type="button" class="ctx-reverse"${edge.op === "<->" || edge.op === "-o-" || (edge.op === "--" && type !== "fmc-er") ? ' title="Both ends look the same: reversing only swaps them in the source"' : ""}><svg class="icon"><use href="#i-swap" /></svg>Reverse <span class="muted">${escapeHtml(edge.to)} → ${escapeHtml(edge.from)}</span></button>`;
+    for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-op]")) {
+      b.addEventListener("click", () => applySourceEdits(setEdgeOp(doc(), edge, b.dataset.op!)));
+    }
+    ctxPop.querySelector(".ctx-reverse")!.addEventListener("click", () => {
+      if (!applySourceEdits(reverseEdge(doc(), edge))) return;
+    });
+    (ctxPop.querySelector<HTMLElement>('[aria-checked="true"]') ?? ctxPop.querySelector<HTMLElement>("button"))?.focus({ preventScroll: true });
+    return;
+  }
   if (ctxPanel === "style") {
     const all = styleAttrs(node ? node.kind : "edge", diagramType(text));
     const value = (k: string) => ownAttrValue(text, k);
@@ -2476,9 +2514,20 @@ function renderPanel() {
           )
           .join("")}</div>`
       : "";
+    // Alignment with another node: written as one `align` (replacing `align-*`).
+    const alignNow = node ? node.attrs.filter((a) => /^align(-|$)/.test(a.key)).map((a) => `${a.key}: ${attrValue(text, a)}`) : [];
+    const alignRow =
+      node && !part
+        ? `<div class="ctx-sub">Align with another node</div><div class="ctx-align">
+          <select data-align-side aria-label="Which line to align">${["top", "middle", "bottom", "left", "center", "right"].map((x) => `<option>${x}</option>`).join("")}</select>
+          <button type="button" class="btn btn-sm" data-align-pick title="Then click the node to line up with">Pick node…</button>
+          ${alignNow.length ? `<code title="${escapeHtml(alignNow.join("; "))}">${escapeHtml(alignNow.join("; "))}</code><button type="button" class="ctx-clear" data-align-clear aria-label="Remove the alignment" title="Remove the alignment"><svg class="icon"><use href="#i-close" /></svg></button>` : `<span class="muted">not aligned</span>`}
+        </div>`
+        : "";
     ctxPop.innerHTML = `<div class="ctx-head"><span>Style of <b>${escapeHtml(name)}</b></span></div>
       ${flagRow}
       ${classRow}
+      ${alignRow}
       <div class="ctx-sub">Own attributes</div>
       ${keys.map((k) => colorRowHtml(k, NAMES[k]!, value(k))).join("")}
       ${media ? mediaRows(rowValue) + all.filter((a) => ICON_KEYS.includes(a.key)).map((a) => row(a, true)).join("") : ""}
@@ -2500,6 +2549,21 @@ function renderPanel() {
         ? { from: info.node.idEnd, end: info.node.end, classes: info.node.classes }
         : { from: info.edge!.after, end: info.edge!.end, classes: info.edge!.classes };
     };
+    ctxPop.querySelector("[data-align-pick]")?.addEventListener("click", () => {
+      const side = ctxPop.querySelector<HTMLSelectElement>("[data-align-side]")!.value;
+      const self = node!.id;
+      toast(`Click the node to align ${self}'s ${side} with (Esc cancels)`);
+      canvasEditor!.pickNode((target) => {
+        const n = currentMap()?.nodes.find((x) => x.id === self);
+        if (!n) return;
+        if (target === self) return toast("Pick another node", "error");
+        applySourceEdits(setAlign(doc(), n, `${target} ${side}`));
+      });
+    });
+    ctxPop.querySelector("[data-align-clear]")?.addEventListener("click", () => {
+      const n = ctxInfo()?.node;
+      if (n) applySourceEdits(setAlign(doc(), n, null));
+    });
     for (const box of ctxPop.querySelectorAll<HTMLInputElement>("input[data-flag]")) {
       box.addEventListener("change", () => {
         const n = ctxInfo()?.node;
@@ -3164,6 +3228,24 @@ const views = {
 };
 const activeView = () => views[activeTab];
 
+/** Editing on the canvas: dragging nodes, ports, routes and labels, adding connected nodes. */
+canvasEditor = new CanvasEditor({
+  preview,
+  doc,
+  current: () =>
+    latest?.map && latest.geometry && latest.svg && latest.text === doc() && latest.stats
+      ? { map: latest.map, geometry: latest.geometry, type: latest.stats.type }
+      : null,
+  selection: () => (!ctx ? null : ctx.kind === "edge" ? { kind: "edge", index: ctx.index } : { kind: "node", id: ctx.id }),
+  apply: applySourceEdits,
+  toast,
+  selectLater: (sel, panel) => {
+    ctx = sel;
+    ctxPanel = panel ?? null;
+    deselected = false;
+  },
+});
+
 for (const view of Object.values(views)) {
   const { canvas } = view;
   canvas.addEventListener(
@@ -3183,6 +3265,8 @@ for (const view of Object.values(views)) {
   canvas.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     down = { x: e.clientX, y: e.clientY, target: e.target };
+    // Handles, and nodes once dragged, belong to the canvas editor; the background pans.
+    if (view === views.preview && canvasEditor!.pointerDown(e)) return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
     canvas.setPointerCapture(e.pointerId);
     canvas.classList.add("panning");
@@ -3200,7 +3284,8 @@ for (const view of Object.values(views)) {
   canvas.addEventListener("pointerup", (e) => {
     // A click (no drag) on an element of the diagram selects its declaration in the source.
     // It also opens the element's context menu (a click on the background closes it).
-    if (down && view === views.preview && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) {
+    const handle = down?.target instanceof Element && down.target.closest(".am-edit");
+    if (down && view === views.preview && !handle && !canvasEditor!.dragged && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) {
       const target = pickTarget(down.target, e.clientX, e.clientY);
       if (!target || !preview.contains(target)) deselectAll();
       else {
@@ -3212,8 +3297,31 @@ for (const view of Object.values(views)) {
     end();
   });
   canvas.addEventListener("pointercancel", end);
-  canvas.addEventListener("dblclick", () => view.fit());
+  canvas.addEventListener("dblclick", (e) => {
+    if (view === views.preview && (canvasEditor!.doubleClick(e) || (e.target instanceof Element && e.target.closest(".am-edit")))) return;
+    view.fit();
+  });
 }
+
+// Add node: pick a kind, then click a cell.
+const addNodeBtn = $("add-node");
+addNodeBtn.addEventListener("click", () => {
+  if (addNodeBtn.getAttribute("aria-pressed") === "true") return canvasEditor!.stopPlacing();
+  if (activeTab !== "preview") showTab("preview");
+  const r = addNodeBtn.getBoundingClientRect();
+  addNodeBtn.setAttribute("aria-pressed", "true");
+  canvasEditor!.addMenu({ x: r.left - 140, y: r.bottom - 4 }, () => addNodeBtn.setAttribute("aria-pressed", "false"));
+});
+
+// Delete / Backspace removes the selected node or edge (unless typing somewhere).
+document.addEventListener("keydown", (e) => {
+  if ((e.key !== "Delete" && e.key !== "Backspace") || e.ctrlKey || e.metaKey || e.altKey || !ctx || activeTab !== "preview") return;
+  const a = document.activeElement;
+  if (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement || a instanceof HTMLSelectElement || (a instanceof HTMLElement && a.isContentEditable)) return;
+  if (ctxPop.contains(a)) return;
+  e.preventDefault();
+  runAction("delete");
+});
 
 $("zoom-in").addEventListener("click", () => activeView().zoomAt(1.25));
 $("zoom-out").addEventListener("click", () => activeView().zoomAt(0.8));

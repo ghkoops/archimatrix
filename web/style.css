@@ -800,6 +800,11 @@ body.resizing.stacked {
   display: block;
 }
 
+/* Editing handles may reach past the diagram's margin (a lone node): don't clip them. */
+#preview > svg {
+  overflow: visible;
+}
+
 /* Linked to the source: the element under the editor's cursor, and clickable elements. */
 #preview [data-id],
 #preview [data-edge] {
@@ -1418,6 +1423,200 @@ body.resizing.stacked {
 
 #preview [data-label].am-sel > rect:first-child {
   fill: rgb(224 161 0 / 0.22);
+}
+
+/* ------------------------------------------------------------------ editing on the canvas */
+
+/* Handles and guides are drawn in diagram units; strokes stay 1.5 screen px. */
+#preview .am-edit * {
+  vector-effect: non-scaling-stroke;
+}
+
+#preview .am-plus {
+  cursor: crosshair;
+}
+
+#preview .am-plus circle {
+  fill: var(--brand-amber);
+  stroke: var(--surface-lowest);
+  stroke-width: 1.5;
+  opacity: 0.85;
+  transition: opacity var(--state);
+}
+
+#preview .am-plus:hover circle {
+  opacity: 1;
+}
+
+#preview .am-plus path {
+  stroke: var(--primary);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+#preview .am-grip {
+  fill: var(--surface-lowest);
+  stroke: var(--brand-amber);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+#preview .am-size {
+  fill: var(--surface-lowest);
+  stroke: var(--brand-amber);
+  stroke-width: 1.5;
+}
+
+#preview .am-size:hover {
+  fill: var(--brand-amber);
+}
+
+#preview .am-end {
+  fill: var(--surface-lowest);
+  stroke: var(--brand-amber);
+  stroke-width: 1.5;
+  cursor: grab;
+}
+
+#preview .am-end.set {
+  fill: var(--brand-amber);
+}
+
+#preview .am-guide {
+  stroke: #d6336c;
+  stroke-width: 1;
+}
+
+#preview .am-guide.existing {
+  stroke: var(--secondary);
+  stroke-dasharray: 4 3;
+}
+
+#preview .am-guide.same {
+  stroke-dasharray: 2 3;
+}
+
+#preview .am-ghost {
+  fill: rgb(224 161 0 / 0.12);
+  stroke: var(--brand-amber);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+  pointer-events: none;
+}
+
+#preview .am-cell {
+  fill: rgb(80 95 118 / 0.08);
+  stroke: var(--secondary);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+#preview .am-cell.new {
+  fill: rgb(224 161 0 / 0.08);
+}
+
+#preview .am-band,
+#preview .am-seg {
+  stroke: var(--brand-amber);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+#preview .am-seg.snap {
+  stroke: #d6336c;
+  stroke-dasharray: none;
+}
+
+#preview .am-target {
+  fill: rgb(224 161 0 / 0.14);
+  stroke: var(--brand-amber);
+  stroke-width: 2;
+}
+
+#preview .am-port {
+  fill: #d6336c;
+  stroke: var(--surface-lowest);
+  stroke-width: 1.5;
+}
+
+#preview .am-spot {
+  fill: var(--surface-lowest);
+  stroke: var(--secondary);
+  stroke-width: 1;
+}
+
+#preview .am-spot.on {
+  fill: #d6336c;
+  stroke: #d6336c;
+}
+
+#preview .am-tag rect {
+  fill: var(--primary-container);
+}
+
+#preview .am-tag text {
+  fill: var(--on-primary-container);
+  font: 500 11px var(--font-mono);
+}
+
+#preview .am-edit :is(.am-ghost, .am-cell, .am-band, .am-seg, .am-target, .am-port, .am-spot, .am-tag, .am-guide) {
+  pointer-events: none;
+}
+
+.am-picker {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 4px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--surface-lowest);
+  box-shadow: 0 8px 28px rgb(8 13 17 / 0.16);
+  font: 13px var(--font-body);
+}
+
+.am-picker-head {
+  padding: 6px 10px 4px;
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.am-picker button {
+  display: grid;
+  grid-template-columns: 2.6em 4.8em 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.am-picker button:is(:hover, :focus-visible) {
+  background: var(--surface-container);
+  outline: none;
+}
+
+.am-picker code {
+  font: 500 12px var(--font-mono);
+  white-space: pre;
+}
+
+.am-picker b {
+  font-weight: 500;
+}
+
+.am-picker span {
+  color: var(--on-surface-variant);
 }
 
 #ctx {
@@ -2871,4 +3070,112 @@ textarea.tc-input {
   .tc-side {
     grid-template-rows: auto 320px auto auto auto;
   }
+}
+
+/* Edge Type panel: the operators that fit the edge's ends, and Reverse. */
+.ctx-types {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.ctx-types button,
+.ctx-reverse {
+  display: grid;
+  grid-template-columns: 3em 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctx-types button:hover,
+.ctx-reverse:hover {
+  background: var(--surface-container);
+}
+
+.ctx-types button[aria-checked="true"] {
+  border-color: var(--brand-amber);
+  background: rgb(224 161 0 / 0.1);
+}
+
+.ctx-types code {
+  font: 500 12px var(--font-mono);
+}
+
+.ctx-reverse {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: 100%;
+  border-top: 1px solid var(--outline-variant);
+  border-radius: 0;
+  padding-top: 8px;
+}
+
+.ctx-note {
+  margin: 4px 0;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+}
+
+/* While dragging on the canvas, the element's menu steps aside. */
+body:is(.am-dragging, .am-placing) :is(#ctx, #ctx-pop) {
+  visibility: hidden !important;
+}
+
+body.am-dragging #panel-preview {
+  cursor: grabbing;
+}
+
+#preview-subheader .subheader-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+#preview-subheader .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#add-node {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+#add-node[aria-pressed="true"] {
+  border-color: var(--brand-amber);
+  background: rgb(224 161 0 / 0.14);
+}
+
+/* Placing a new node: the cell under the pointer is shown. */
+body.am-placing #panel-preview {
+  cursor: copy;
+}
+
+.ctx-align {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.ctx-align code {
+  overflow: hidden;
+  max-width: 220px;
+  font: 12px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
