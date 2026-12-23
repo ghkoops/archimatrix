@@ -622,7 +622,7 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 
 | key | example |
 |---|---|
-| `fill` | `fill: #eef3ff` |
+| `fill` | `fill: #eef3ff` (on `-o-` and `-R>` edges: the channel circle) |
 | `stroke` | `stroke: #c0392b` |
 | `stroke-width` | `stroke-width: 2` |
 | `stroke-dasharray` | `stroke-dasharray: 8 5` (dashed outline of a node, or a lane's dividers; `none` = solid) |

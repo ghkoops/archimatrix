@@ -157,7 +157,7 @@ const NODE = ["any-node"];
 /** Nodes that draw an icon or picture (not channels, places, NOPs or relations). */
 const ICON_NODES = ["agent", "storage", "state", "entity", "transition", "lane"];
 const ATTRS: Record<string, AttrInfo> = {
-  fill: { detail: "fill color", on: [...NODE], example: "fill: #eef3ff", values: colorValues() },
+  fill: { detail: "fill color (edges: of the channel circle)", on: [...NODE, "edge"], example: "fill: #eef3ff", values: colorValues() },
   stroke: { detail: "line color", on: [...NODE, "edge"], example: "stroke: #c0392b", values: colorValues() },
   "stroke-width": { detail: "line width in px", on: [...NODE, "edge"], example: "stroke-width: 2" },
   color: { detail: "text color", on: [...NODE, "edge", "title"], example: "color: #333", values: colorValues() },

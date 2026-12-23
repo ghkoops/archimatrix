@@ -232,6 +232,16 @@ describe("shared channels", () => {
     ]);
   });
 
+  it("fills channel circles", () => {
+    const circle = (src: string) => /<circle[^>]*fill="([^"]*)"/.exec(renderSvg(`diagram fmc-block\n${src}`))![1];
+    const edge = "agent a\nagent b\na -R> b";
+    expect(circle(`${edge}\n`)).toBe("#ffffff");
+    expect(circle(`theme dark\n${edge}\n`)).not.toBe("#ffffff");
+    expect(circle(`theme dark\n${edge} { fill: #ffffff }\n`)).toBe("#ffffff");
+    expect(circle(`${edge} .unclear\nstyle .unclear { fill: transient-soft }\n`)).toBe("#c0c0c0");
+    expect(circle(`agent a\nagent b\nchannel c { fill: #abcdef }\na -- c\nc -- b\n`)).toBe("#abcdef");
+  });
+
   it("scopes the responder inside templates", () => {
     const { diagnostics } = render(
       `diagram fmc-block\nlayout {\n  n\n}\ntemplate t() {\n  layout {\n    a ch b\n  }\n  agent a\n  agent b\n  channel ch { responder: b }\n  a -- ch\n  ch -- b\n}\nagent n { use t() }\n`,

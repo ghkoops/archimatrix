@@ -176,7 +176,8 @@ export const fmcBlock: DiagramType = {
           cx: p.x,
           cy: p.y,
           r: CHANNEL_R,
-          fill: ctx.theme.background,
+          // `none` would let the line show through.
+          fill: s.fill === "none" ? ctx.theme.background : s.fill,
           stroke: s.stroke,
           "stroke-width": ctx.theme.styles.storage.strokeWidth,
         })}/>`,
@@ -274,9 +275,11 @@ function usedSides(ctx: RenderContext, id: string, box: Box): Set<SideName> {
  */
 function sharedChannel(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLine[], s: Style): string {
   const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  // No `fill` of its own (the kind's fill from the theme): the canvas background.
+  const fill = s.fill === ctx.theme.styles.channel?.fill || s.fill === "none" ? ctx.theme.background : s.fill;
   const parts = [
     // A channel is a location (passive node), so it gets the heavy node outline, like a channel on an edge.
-    `<circle${attrs({ cx: c.x, cy: c.y, r: box.w / 2, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dashOf(s) })}/>`,
+    `<circle${attrs({ cx: c.x, cy: c.y, r: box.w / 2, fill, stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dashOf(s) })}/>`,
   ];
   const used = usedSides(ctx, node.id, box);
   const order: SideName[] = ["right", "bottom", "left", "top"];

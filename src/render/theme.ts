@@ -208,7 +208,8 @@ export const defaultTheme: Theme = {
     // Shared channels: heavy outline like a node, label as small as an edge's (it names a channel).
     channel: { ...base, strokeWidth: 2, fontSize: 10 },
     // Edge labels are smaller than node labels.
-    edge: { ...base, strokeWidth: 1, fontSize: 10, cornerRadius: 8 },
+    // `fill` is the channel circle's; none: the canvas background.
+    edge: { ...base, fill: "none", strokeWidth: 1, fontSize: 10, cornerRadius: 8 },
   },
 };
 
@@ -570,7 +571,9 @@ export function resolveStyle(
   let start = base;
   for (const c of classes) {
     if (!p[c] || rules.some((r) => typeof r.selector === "object" && "class" in r.selector && r.selector.class === c)) continue;
-    start = { ...start, fill: p[`${c}-soft`] ?? p[c]!, stroke: p[c]!, iconColor: p[c]!, ...(c === "muted" ? { color: p[c]! } : {}) };
+    // Edges take the line colour only: their channel circle keeps the background.
+    const fill = target === "edge" || target === "partition" ? start.fill : (p[`${c}-soft`] ?? p[c]!);
+    start = { ...start, fill, stroke: p[c]!, iconColor: p[c]!, ...(c === "muted" ? { color: p[c]! } : {}) };
   }
   const s = applyAttrs(start, withoutReset(attrs), diagnostics);
   // Palette names as colours: `stroke: accent`.
