@@ -4,7 +4,7 @@ import type { Box, TableLayout } from "../../layout/grid.js";
 import { DEFAULTS, figure, labelBlock, labelPlacement, labelTextArea, placeLabel, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
-import { attrs, dashOf, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, dashOf, labelText, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
 import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { MeasureText } from "../../render/text.js";
 import type { DiagramType, RenderContext } from "../registry.js";
@@ -291,7 +291,7 @@ function sharedChannel(ctx: RenderContext, node: ModelNode, box: Box, lines: Ric
     const at = relationLabelAt(box, labelSide, bw, bh);
     const anchor = labelSide === "left" ? "end" : labelSide === "right" ? "start" : "middle";
     const tx = anchor === "end" ? at.x + bw : anchor === "start" ? at.x : at.x + bw / 2;
-    parts.push(textBlock(lines, tx, at.y + bh / 2, s, anchor));
+    parts.push(labelText(lines, tx, at.y + bh / 2, s, anchor, ctx.measure));
     ctx.extend({ x: at.x, y: at.y, w: bw, h: bh });
   }
   const arc = s.responder
@@ -369,7 +369,7 @@ export function label(ctx: RenderContext, node: ModelNode, box: Box, lines: Rich
   const textX = anchor === "start" ? tx : anchor === "end" ? tx + tw : tx + tw / 2;
   const out: string[] = [];
   if (fig) out.push(humanIcon(fig.x, fig.y, s));
-  out.push(textBlock(lines, textX, tcy, s, anchor));
+  out.push(labelText(lines, textX, tcy, s, anchor, ctx.measure));
   return out;
 }
 
@@ -634,7 +634,7 @@ export function edgeLabel(ctx: RenderContext, text: string, p: Point, side: Poin
     const h = lines.length * s.fontSize * 1.25 + 2;
     ctx.extend({ x: p.x - w / 2, y: p.y - h / 2, w: w, h: h });
     const bg = `<rect${attrs({ x: p.x - w / 2, y: p.y - h / 2, width: w, height: h, fill: ctx.theme.background })}/>`;
-    return bg + textBlock(lines, p.x, p.y, s, "middle");
+    return bg + labelText(lines, p.x, p.y, s, "middle", measure);
   }
   const x = p.x + side.x * offset;
   const y = p.y + side.y * offset;
@@ -648,7 +648,7 @@ export function edgeLabel(ctx: RenderContext, text: string, p: Point, side: Poin
   const h = s.fontSize * 0.6 + ((lines.length - 1) * s.fontSize * 1.25) / 2;
   const cy = side.y < 0 ? y - h : side.y > 0 ? y + h : y;
   ctx.extend({ x: left, y: cy - blockH / 2, w: bw, h: blockH });
-  return textBlock(lines, tx, cy, s, anchor);
+  return labelText(lines, tx, cy, s, anchor, measure);
 }
 
 /** Table inside a storage: grid lines, a tinted bold header, cells aligned per column. */

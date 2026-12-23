@@ -4,7 +4,7 @@ import type { Box } from "../../layout/grid.js";
 import { DEFAULTS, RELATION, centeredText, isCircle, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
-import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, n, pathD, shapeAttrs, labelText } from "../../render/svg.js";
 import { lineWidth, wrapRich } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
 import { arrowHead, canonicalNormal, edgeLabel, edgeLabelSide, label } from "../fmc-block/index.js";
@@ -111,7 +111,7 @@ export const fmcEr: DiagramType = {
         const at = relationLabelAt(box, side, bw, bh);
         const anchor = side === "left" ? "end" : side === "right" ? "start" : "middle";
         const tx = anchor === "end" ? at.x + bw : anchor === "start" ? at.x : at.x + bw / 2;
-        parts.push(textBlock(lines, tx, at.y + bh / 2, s, anchor));
+        parts.push(labelText(lines, tx, at.y + bh / 2, s, anchor, ctx.measure));
       }
     } else if (isCircle(node, s)) {
       const r = box.w / 2;
@@ -121,12 +121,12 @@ export const fmcEr: DiagramType = {
       if (node.kind === "relation") {
         // Reified relation: its qualifier, and the relation symbol below it (placed by the layout).
         const sym = ctx.layout.symbols.get(node.id)!;
-        if (node.label) parts.push(textBlock(lines, cx, sym.labelY, s, "middle"));
+        if (node.label) parts.push(labelText(lines, cx, sym.labelY, s, "middle", ctx.measure));
         const c = { x: sym.box.x + sym.box.w / 2, y: sym.box.y + sym.box.h / 2 };
         parts.push(square(c.x, c.y, s, ctx.theme.background, s.stroke, sym.op, sym.dir));
       } else {
         const t = centeredText(node, lines, s, box, ctx.measure);
-        parts.push(textBlock(lines, t.x, t.y, s, "middle"));
+        parts.push(labelText(lines, t.x, t.y, s, "middle", ctx.measure));
       }
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);
@@ -241,7 +241,7 @@ function endLabel(ctx: RenderContext, end: Point, next: Point, text: string, s: 
     x = d.x > 0 ? end.x + 5 : end.x - 5;
   }
   ctx.extend({ x: anchor === "start" ? x : x - w, y: cy - h / 2, w, h });
-  return textBlock(lines, x, cy, s, anchor);
+  return labelText(lines, x, cy, s, anchor, ctx.measure);
 }
 
 /** Partition triangle: tip on the entity set (inner side of `box`), flat side facing out. */

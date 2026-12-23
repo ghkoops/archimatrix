@@ -4,7 +4,7 @@ import type { Box } from "../../layout/grid.js";
 import { DEFAULTS, PETRI, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceLayout, LABEL_ATTRS } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
 import { applyAttrs, defaultTheme, type Style } from "../../render/theme.js";
-import { attrs, dashOf, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, dashOf, n, pathD, shapeAttrs, labelText } from "../../render/svg.js";
 import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
 import { arrowHead, canonicalNormal, edgeLabel, edgeLabelSide, shorten } from "../fmc-block/index.js";
@@ -122,7 +122,7 @@ export const fmcPetri: DiagramType = {
       const a = labelTextArea(node, lines, s, placeLabel(box, pl, bw, bh), bw, bh);
       const anchor = pl.align === "start" ? "start" : pl.align === "end" ? "end" : "middle";
       const tx = anchor === "start" ? a.x : anchor === "end" ? a.x + a.w : a.x + a.w / 2;
-      parts.push(textBlock(lines, tx, a.y + a.h / 2, s, anchor));
+      parts.push(labelText(lines, tx, a.y + a.h / 2, s, anchor, ctx.measure));
       return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
     }
 
@@ -198,8 +198,8 @@ export const fmcPetri: DiagramType = {
           else if (row.icon) {
             // Text beside the icon (drawn with the node, see iconBox).
             const t = centeredText(node, row.lines, row.icon, row.box, ctx.measure);
-            content.push(textBlock(row.lines, t.x, t.y, s, "middle"));
-          } else content.push(textBlock(row.lines, cx, y + h / 2, s, "middle"));
+            content.push(labelText(row.lines, t.x, t.y, s, "middle", ctx.measure));
+          } else content.push(labelText(row.lines, cx, y + h / 2, s, "middle", ctx.measure));
           content.splice(at, content.length - at, `<g${attrs({ "data-label": label })}>${content.slice(at).join("")}</g>`);
         }
         y += h;
@@ -209,7 +209,7 @@ export const fmcPetri: DiagramType = {
     } else {
       parts.push(`<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h })}${shapeAttrs(s)}/>`);
       const t = centeredText(node, lines, s, box, ctx.measure);
-      parts.push(textBlock(lines, t.x, t.y, s, "middle"));
+      parts.push(labelText(lines, t.x, t.y, s, "middle", ctx.measure));
     }
     return `<g${attrs({ "data-id": node.id, class: cls })}>${parts.join("")}</g>`;
   },
@@ -263,7 +263,7 @@ function besideLabel(ctx: RenderContext, node: ModelNode, box: Box, lines: RichL
   const at = relationLabelAt(box, side, bw, bh);
   const anchor = side === "left" ? "end" : side === "right" ? "start" : "middle";
   const tx = anchor === "end" ? at.x + bw : anchor === "start" ? at.x : at.x + bw / 2;
-  return [textBlock(lines, tx, at.y + bh / 2, s, anchor)];
+  return [labelText(lines, tx, at.y + bh / 2, s, anchor, ctx.measure)];
 }
 
 /**
@@ -281,7 +281,7 @@ function laneParts(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLin
   const a = labelTextArea(node, lines, s, placeLabel(box, pl, bw, bh), bw, bh);
   const anchor = pl.align === "start" ? "start" : pl.align === "end" ? "end" : "middle";
   const tx = anchor === "start" ? a.x : anchor === "end" ? a.x + a.w : a.x + a.w / 2;
-  if (node.label) out.push(textBlock(styled, tx, a.y + a.h / 2, s, anchor));
+  if (node.label) out.push(labelText(styled, tx, a.y + a.h / 2, s, anchor, ctx.measure));
 
   const siblings = (node.parent?.children ?? ctx.model.children).filter((c) => c.kind === "lane" && c !== node);
   const boxes = siblings.map((c) => ctx.layout.boxes.get(c.id)).filter((b): b is Box => !!b);

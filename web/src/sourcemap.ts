@@ -20,6 +20,8 @@ export interface SourceMap {
     attrs: SourceAttr[];
     /** Style classes (`.name`) as written: name and the range of `.name`. */
     classes: SourceClass[];
+    /** It has a `table { … }` (then it can't hold nodes). */
+    table: boolean;
     /** Declared inside an arc chain (`[t "T"]`, `(p)`). */
     inline: boolean;
     /** Compact sequences: each label string and its own `{ … }` block (null: none, or the node's own). */
@@ -92,6 +94,7 @@ export function describe(text: string): { stats: { type: string; nodes: number; 
           kind: n.kind,
           attrs: n.attrs.map(attrRange),
           classes: n.classes.map((name, i) => ({ name, start: n.classLocs[i]!.start.offset, end: n.classLocs[i]!.end.offset })),
+          table: !!n.table,
           inline: /[[(]/.test(text[n.loc.start.offset] ?? ""),
           labels: n.sequence ? labelParts(text, n.idLoc.end.offset, n.loc.end.offset - (/[[(]/.test(text[n.loc.start.offset] ?? "") ? 1 : 0)) : [],
           labelAttrs: (n.labelAttrs ?? []).map((as) => (as ?? []).map(attrRange)),

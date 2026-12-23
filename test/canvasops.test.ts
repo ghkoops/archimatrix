@@ -1,7 +1,7 @@
 import { describe as group, expect, it } from "vitest";
 import { render } from "../src/index.js";
 import { describe } from "../web/src/sourcemap.js";
-import { addEdge, addLayout, addNode, applyEdits, edgeDecl, nodeDecl, readGrid, reverseEdge, setAlign, setAttr, setAttrs, setEdgeEnd, setEdgeOp, writeGrid, type Edit } from "../web/src/edit.js";
+import { addEdge, addInside, deleteNode, groupProblem, moveToScope, addLayout, addNode, applyEdits, edgeDecl, nodeDecl, readGrid, reverseEdge, setAlign, setAttr, setAttrs, setEdgeEnd, setEdgeOp, writeGrid, type Edit } from "../web/src/edit.js";
 
 const map = (t: string) => describe(t).map!;
 const run = (t: string, edits: (t: string) => Edit[]) => applyEdits(t, edits(t));
@@ -126,5 +126,77 @@ group("canvas geometry helpers", async () => {
     expect(nearestSide(b, { x: 50, y: 98 })).toEqual({ side: "bottom", t: 25 });
     expect(nearestSide(b, { x: 197, y: 75 })).toEqual({ side: "right", t: 75 });
     expect(sidePoint(b, "bottom", 25)).toEqual({ x: 50, y: 100 });
+  });
+});
+
+group("canvas editing: groups", () => {
+  const errors = (t: string) => render(t).diagnostics.filter((d) => d.severity === "error").map((d) => d.message);
+  const add = (t: string, parent: string, kind = "agent") => {
+    const r = addInside(t, map(t), parent, kind);
+    if (typeof r === "string") throw new Error(r);
+    const out = applyEdits(t, r.edits);
+    expect(errors(out)).toEqual([]);
+    return out;
+  };
+  const move = (t: string, id: string, target: string | null, at: [number, number] | null = null) => {
+    const r = moveToScope(t, map(t), id, target, at);
+    if (typeof r === "string") throw new Error(r);
+    const out = applyEdits(t, r);
+    expect(errors(out)).toEqual([]);
+    return out;
+  };
+  const HEAD = "diagram fmc-block\n";
+
+  it("turns a node into a group, whatever its block looks like", () => {
+    const inner = "  layout {\n    agent1\n  }\n  agent agent1\n}\n";
+    expect(add(`${HEAD}agent a "A" // note\n`, "a")).toBe(`${HEAD}agent a "A" {\n${inner.slice(0, -1)} // note\n`);
+    expect(add(`${HEAD}agent a "A" { fill: #fff; stroke: red }\n`, "a")).toBe(`${HEAD}agent a "A" {\n  fill: #fff; stroke: red\n${inner}`);
+    expect(add(`${HEAD}agent a {\n  fill: #fff\n}\n`, "a")).toBe(`${HEAD}agent a {\n  fill: #fff\n${inner}`);
+    expect(add(`${HEAD}agent a { }\n`, "a")).toBe(`${HEAD}agent a {\n${inner}`);
+  });
+
+  it("adds to a group: a free cell, else a new row; without a matrix only the declaration", () => {
+    const one = add(`${HEAD}agent a\n`, "a");
+    const two = add(one, "a", "storage");
+    expect(two).toContain("  layout {\n    agent1\n    storage1\n  }\n  agent agent1\n  storage storage1\n}");
+    expect(add(`${HEAD}agent a {\n  agent b\n}\n`, "a")).toBe(`${HEAD}agent a {\n  agent b\n  agent agent1\n}\n`);
+    expect(add(`${HEAD}agent a { agent b }\n`, "a")).toBe(`${HEAD}agent a {\n  agent b\n  agent agent1\n}\n`);
+  });
+
+  const G = `${HEAD}layout {\n  g  c\n}\nagent g "G" {\n  layout {\n    a\n    s\n  }\n  agent a "A" {\n    align: s left\n    fill: #fff\n  }\n  storage s\n}\nagent c\na -> s\nc -> s\n`;
+  it("moves nodes out of and into a group, with their edges", () => {
+    const out = move(G, "a", null);
+    expect(out).toBe(`${HEAD}layout {\n  g  c  a\n}\nagent g "G" {\n  layout {\n    .\n    s\n  }\n  storage s\n}\nagent c\nagent a "A" {\n  fill: #fff\n}\na -> s\nc -> s\n`);
+    const back = move(out, "a", "g");
+    expect(back).toContain('  layout {\n    a\n    s\n  }\n  storage s\n  agent a "A" {\n    fill: #fff\n  }\n}\nagent c\na -> s');
+    expect(move(G, "c", "g", [0, 1])).toContain("    a  c\n    s  .\n");
+    expect(move(G, "c", "g", [-1, 0])).toContain("    c\n    a\n    s\n");
+    // Into a plain node: it becomes a group.
+    expect(move(G, "s", "c")).toContain("agent c {\n  layout {\n    s\n  }\n  storage s\n}\n");
+  });
+
+  it("makes a group that lost its last node a plain node", () => {
+    const t = `${HEAD}agent g "G" {\n  layout {\n    a\n  }\n  agent a\n}\nstorage s\na -> s\n`;
+    expect(applyEdits(t, deleteNode(t, map(t), "a"))).toBe(`${HEAD}agent g "G"\nstorage s\n`);
+    expect(move(t, "a", null)).toBe(`${HEAD}agent g "G"\nstorage s\nagent a\na -> s\n`);
+    const styled = t.replace("  layout", "  fill: #fff\n  layout");
+    expect(applyEdits(styled, deleteNode(styled, map(styled), "a"))).toBe(`${HEAD}agent g "G" {\n  fill: #fff\n}\nstorage s\n`);
+    const inline = `${HEAD}agent g { agent a }\nagent b\n`;
+    expect(move(inline, "a", null)).toBe(`${HEAD}agent g\nagent b\nagent a\n`);
+    expect(move(inline, "a", "b")).toContain("agent g\nagent b {\n");
+  });
+
+  it("refuses where nodes can't be nested", () => {
+    const why = (t: string, id: string) => groupProblem(t, map(t), id);
+    expect(why(`${HEAD}storage s {\n  table {\n    | x |\n  }\n}\n`, "s")).toMatch(/table/);
+    expect(why(`${HEAD}agent a\nagent b\nchannel c\na -- c\nb -- c\n`, "c")).toMatch(/channel/);
+    expect(why('diagram fmc-petri\ntransition t "1" "2"\n', "t")).toMatch(/sequence/);
+    expect(why("diagram fmc-petri\nplace p marked\n", "p")).toMatch(/marked/);
+    const tpl = `${HEAD}template x() {\n  layout {\n    a\n  }\n  agent a\n}\nagent n { use x() }\n`;
+    expect(why(tpl, "n")).toMatch(/template/);
+    expect(why(tpl, "n.a")).toMatch(/template/);
+    expect(moveToScope(tpl, map(tpl), "n.a", null)).toMatch(/template/);
+    expect(moveToScope(G, map(G), "g", "s")).toMatch(/inside/);
+    expect(moveToScope(G, map(G), "a", null, [0, 1])).toMatch(/taken/);
   });
 });

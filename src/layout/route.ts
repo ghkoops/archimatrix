@@ -1,7 +1,7 @@
 import type { Edge, Endpoint, Side } from "../syntax/ast.js";
 import { arcOwner, type Model, styleScopes } from "../model.js";
 import { storageRadius, type Box } from "./grid.js";
-import { shapePort, type Shape } from "./shape.js";
+import { shapePort, shapePortAt, shapeRects, shapeSpans, type Shape } from "./shape.js";
 import { defaultTheme, resolveStyle } from "../render/theme.js";
 
 export interface Point {
@@ -52,10 +52,10 @@ export function routeEdges(
   /** The symbol box an arc end attaches to instead of the node, or null. */
   const symbolOf = (e: Edge, id: string) =>
     arcOwner(model, e) === id && model.nodes.get(id)?.flags.includes("reified") ? (symbols.get(id)?.box ?? null) : null;
-  /** Attachment point of a side: its center, or for shaped nodes the center of the outline on that side. */
+  /** Attachment point of a side: its center, or for shaped nodes the center of the outline on that side; positions lie on the outline too. */
   const port = (id: string, box: Box, offset: number | null) => (side: Side) => {
     const shape = shapes.get(id);
-    return (offset === null && shape && shapePort(shape, box, side)) || sidePoint(box, side, offset);
+    return (shape && (offset === null ? shapePort(shape, box, side) : shapePortAt(shape, box, side, offset))) || sidePoint(box, side, offset);
   };
   /** Petri net lanes are areas, not obstacles: arcs cross them freely. */
   const lane = (id: string) => model.nodes.get(id)?.kind === "lane";
@@ -71,8 +71,10 @@ export function routeEdges(
     return out;
   };
 
-  // Box borders count as placed segments, so edges don't run along them.
-  const placed: Seg[] = [...boxes].filter(([id]) => !lane(id)).map(([, b]) => b).flatMap((b) => {
+  // Box borders (outlines of shaped nodes) count as placed segments, so edges don't run along them.
+  const placed: Seg[] = [...boxes].filter(([id]) => !lane(id)).flatMap(([id, b]) => {
+    const shape = shapes.get(id);
+    if (shape) return shape.loops.flatMap((loop) => loop.map((p, i) => [p, loop[(i + 1) % loop.length]!] as Seg));
     const c = [
       { x: b.x, y: b.y },
       { x: right(b), y: b.y },
@@ -186,6 +188,8 @@ export function routeEdges(
   /** Segments of each routed edge (to let edges on a shared route line overlap). */
   const segsOf = new Map<Edge, Seg[]>();
   const jobs: Job[] = [];
+  /** What each node blocks: its box, or for shaped nodes only what the outline covers (not its notches). */
+  const solid = new Map([...boxes].map(([id, box]) => [id, shapes.has(id) ? shapeRects(shapes.get(id)!, box) : [box]]));
   model.edges.forEach((e, index) => {
     const a = symbolOf(e, e.from.id) ?? boxes.get(e.from.id);
     const b = symbolOf(e, e.to.id) ?? boxes.get(e.to.id);
@@ -195,13 +199,13 @@ export function routeEdges(
     const skip = new Set([...ancA, ...ancB]);
     // An arc from a symbol runs through its own relation's circle.
     for (const id of [e.from.id, e.to.id]) if (symbolOf(e, id)) skip.add(id);
-    const obstacles = [...boxes].filter(([id]) => !skip.has(id) && !lane(id)).map(([, box]) => box);
+    const obstacles = [...solid].filter(([id]) => !skip.has(id) && !lane(id)).flatMap(([, rects]) => rects);
     const nested = ancB.has(e.from.id) || ancA.has(e.to.id);
     const cands = nested || e.from.id === e.to.id ? null : candidates(port(e.from.id, a, e.from.offset), port(e.to.id, b, e.to.offset), sideOf(e, "from"), sideOf(e, "to"), lanes);
     // Straight lines between facing sides: at the narrower node's center when it lies within
     // the wider node's side (e.g. a node above a wide, spanning node). Modify access (a lens,
     // which must be straight) may also use the middle of any overlap.
-    if (cands) cands.push(...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", lanes));
+    if (cands) cands.push(...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", lanes, shapes));
     // Routed alone: natural edges (fewest bends, then cheapest) get first pick of the side centers.
     let solo = cands?.length ? best(cands, obstacles, [], headers, headers) : null;
     // Every simple path crosses a box (e.g. a node sits between the two, and the sides are
@@ -290,7 +294,7 @@ export function routeEdges(
         const pb = port(e.to.id, b, e.to.offset);
         const all = [
           ...candidates(pa, pb, sideOf(e, "from"), sideOf(e, "to"), l),
-          ...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", l),
+          ...overlapStraights(a, b, { ...e.from, side: sideOf(e, "from") }, { ...e.to, side: sideOf(e, "to") }, e.op === "<->", l, shapes),
           ...detours(pa, pb, sideOf(e, "from"), sideOf(e, "to"), l, { x: want.x ?? null, y: want.y ?? null }),
         ];
         // A part running on the line; a straight path crossing it needs none (nothing to line up).
@@ -556,6 +560,7 @@ function overlapStraights(
   eb: Endpoint,
   anyOverlap: boolean,
   lanes: { x: number[]; y: number[] },
+  shapes: Map<string, Shape>,
 ): Candidate[] {
   const out: Candidate[] = [];
   const [sa, sb] = [ea.side, eb.side];
@@ -574,6 +579,22 @@ function overlapStraights(
     if (c >= lo && c <= hi) return c;
     return anyOverlap ? (lo + hi) / 2 : null;
   };
+  const spans = (id: string, box: Box, vertical: boolean, v: number): [number, number][] => {
+    const shape = shapes.get(id);
+    return shape ? shapeSpans(shape, box, vertical, v) : [vertical ? [box.y, bottom(box)] : [box.x, right(box)]];
+  };
+  /** The free stretch between the two along the line at `v`, `p` before `q` (outline to outline); null if none. */
+  const between = (p: [number, number][], q: [number, number][]): [number, number] | null => {
+    let gap: [number, number] | null = null;
+    for (const [, end] of p) for (const [start] of q) if (end <= start && (!gap || start - end < gap[1] - gap[0])) gap = [end, start];
+    return gap;
+  };
+  /** Shaped nodes: also straight out of the center of the outline on a side. */
+  const centers = (sides: Side[], axis: "x" | "y", lo: number, hi: number) =>
+    ([[ea.id, a], [eb.id, b]] as const).flatMap(([id, box]) => {
+      const shape = shapes.get(id);
+      return shape ? sides.flatMap((s) => shapePort(shape, box, s)?.[axis] ?? []).filter((v) => v > lo && v < hi).map((v) => ({ v, penalty: 0 })) : [];
+    });
   const x0 = Math.max(a.x, b.x);
   const x1 = Math.min(right(a), right(b));
   const x = x1 - x0 > 1 ? pick(a.x, right(a), b.x, right(b), x0, x1) : null;
@@ -583,10 +604,13 @@ function overlapStraights(
   const xs =
     fx === false ? [] :
     fx !== null ? (fx >= x0 && fx <= x1 ? [{ v: fx, penalty: 0 }] : []) :
-    [...(x !== null ? [{ v: x, penalty: 0 }] : []), ...lanes.x.filter((v) => inside(v, x0, x1)).map((v) => ({ v, penalty: 60 }))];
+    [...(x !== null ? [{ v: x, penalty: 0 }] : []), ...centers(["top", "bottom"], "x", x0, x1), ...lanes.x.filter((v) => inside(v, x0, x1)).map((v) => ({ v, penalty: 60 }))];
   for (const { v, penalty } of xs) {
-    if (bottom(a) <= b.y && ok("bottom", "top")) out.push({ points: [{ x: v, y: bottom(a) }, { x: v, y: b.y }], penalty });
-    if (bottom(b) <= a.y && ok("top", "bottom")) out.push({ points: [{ x: v, y: a.y }, { x: v, y: bottom(b) }], penalty });
+    const [ra, rb] = [spans(ea.id, a, true, v), spans(eb.id, b, true, v)];
+    const down = between(ra, rb);
+    const up = between(rb, ra);
+    if (down && ok("bottom", "top")) out.push({ points: [{ x: v, y: down[0] }, { x: v, y: down[1] }], penalty });
+    if (up && ok("top", "bottom")) out.push({ points: [{ x: v, y: up[1] }, { x: v, y: up[0] }], penalty });
   }
   const y0 = Math.max(a.y, b.y);
   const y1 = Math.min(bottom(a), bottom(b));
@@ -595,10 +619,13 @@ function overlapStraights(
   const ys =
     fy === false ? [] :
     fy !== null ? (fy >= y0 && fy <= y1 ? [{ v: fy, penalty: 0 }] : []) :
-    [...(y !== null ? [{ v: y, penalty: 0 }] : []), ...lanes.y.filter((v) => inside(v, y0, y1)).map((v) => ({ v, penalty: 60 }))];
+    [...(y !== null ? [{ v: y, penalty: 0 }] : []), ...centers(["left", "right"], "y", y0, y1), ...lanes.y.filter((v) => inside(v, y0, y1)).map((v) => ({ v, penalty: 60 }))];
   for (const { v, penalty } of ys) {
-    if (right(a) <= b.x && ok("right", "left")) out.push({ points: [{ x: right(a), y: v }, { x: b.x, y: v }], penalty });
-    if (right(b) <= a.x && ok("left", "right")) out.push({ points: [{ x: a.x, y: v }, { x: right(b), y: v }], penalty });
+    const [ra, rb] = [spans(ea.id, a, false, v), spans(eb.id, b, false, v)];
+    const ahead = between(ra, rb);
+    const back = between(rb, ra);
+    if (ahead && ok("right", "left")) out.push({ points: [{ x: ahead[0], y: v }, { x: ahead[1], y: v }], penalty });
+    if (back && ok("left", "right")) out.push({ points: [{ x: back[1], y: v }, { x: back[0], y: v }], penalty });
   }
   return out;
 }

@@ -3,7 +3,7 @@ import { kindHome, sequenceError, type Model, type ModelNode, styleScopes } from
 import type { Box } from "../../layout/grid.js";
 import { START_INSET, centeredText, isCircle, storageRadius } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
-import { attrs, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, pathD, shapeAttrs, labelText } from "../../render/svg.js";
 import { wrapRich } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
 import { defaultTheme, resolveStyle } from "../../render/theme.js";
@@ -72,7 +72,7 @@ export const fmcState: DiagramType = {
       // Start state: a second, thinner outline just inside.
       if (s.start) parts.push(`<circle${attrs({ cx, cy, r: r - START_INSET, fill: "none", stroke: s.stroke, "stroke-width": thin })}/>`);
       const t = centeredText(node, lines, s, box, ctx.measure);
-      parts.push(textBlock(lines, t.x, t.y, s, "middle"));
+      parts.push(labelText(lines, t.x, t.y, s, "middle", ctx.measure));
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);
       parts.push(

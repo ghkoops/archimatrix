@@ -310,12 +310,13 @@ QualifiedId "identifier"
   = $(Id ("." !Port Id)*)
 
 // titleblock { project: "…"; creator: "…" … }: blueprint-style title block (top level).
-// Values are taken as written (`date: 2026-12-09`, `version: 1.10`), or as a "string".
+// Values are taken as written (`date: 2026-12-09`, `version: 1.10`), or as a "string";
+// `\n` breaks the line in both.
 TitleBlock
   = "titleblock" !IdChar _ "{" attrs:(__ @TitleField)* __ "}" { return { kind: "titleblock", attrs, loc: location() }; }
 
 TitleField
-  = key:AttrKey _ ":" _ value:(q:String { return q; } / raw:$(!"//" [^;\r\n}])+ { return raw.trim().replace(/[ \t]+/g, " "); }) _ (";" / &("\r"? "\n" / "}" / "//")) {
+  = key:AttrKey _ ":" _ value:(q:String { return q; } / raw:$(!"//" [^;\r\n}])+ { return raw.trim().replace(/[ \t]+/g, " ").replace(/ ?\\n ?|\\\\/g, (m) => (m === "\\\\" ? "\\" : "\n")); }) _ (";" / &("\r"? "\n" / "}" / "//")) {
       return { kind: "attr", key, values: [value], loc: location() };
     }
 

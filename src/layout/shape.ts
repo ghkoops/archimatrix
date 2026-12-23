@@ -167,3 +167,52 @@ export function shapePort(shape: Shape, box: Box, side: Side): Point | null {
   }
   return best?.p ?? null;
 }
+
+/**
+ * Where a line crosses the shape: its ranges inside the outline, in order. `vertical`: the line
+ * x = `at` (ranges of y), else the line y = `at` (ranges of x).
+ */
+export function shapeSpans(shape: Shape, box: Box, vertical: boolean, at: number): [number, number][] {
+  const [across, along] = vertical ? (["x", "y"] as const) : (["y", "x"] as const);
+  // On the bounding box's own border the line would only touch the outline: look just inside.
+  const [lo, size] = vertical ? [box.x, box.w] : [box.y, box.h];
+  const v = Math.min(Math.max(at, lo + 0.01), lo + size - 0.01);
+  const cuts: number[] = [];
+  for (const loop of shape.loops) {
+    loop.forEach((a, i) => {
+      const b = loop[(i + 1) % loop.length]!;
+      if (a[across] <= v !== b[across] <= v) cuts.push(a[along]);
+    });
+  }
+  cuts.sort((a, b) => a - b);
+  const out: [number, number][] = [];
+  for (let i = 0; i + 1 < cuts.length; i += 2) out.push([cuts[i]!, cuts[i + 1]!]);
+  return out;
+}
+
+/** Point `offset` percent along a side of the bounding box, moved inward onto the outline. */
+export function shapePortAt(shape: Shape, box: Box, side: Side, offset: number): Point | null {
+  const vertical = side === "top" || side === "bottom";
+  const at = vertical ? box.x + (box.w * offset) / 100 : box.y + (box.h * offset) / 100;
+  const spans = shapeSpans(shape, box, vertical, at);
+  if (!spans.length) return null;
+  const v = side === "top" || side === "left" ? spans[0]![0] : spans[spans.length - 1]![1];
+  return vertical ? { x: at, y: v } : { x: v, y: at };
+}
+
+/**
+ * Rectangles covering exactly the shape: its horizontal and its vertical slabs. Both, so that a
+ * line along the seam between two slabs of one kind still runs through one of the other.
+ */
+export function shapeRects(shape: Shape, box: Box): Box[] {
+  const slabs = (vertical: boolean) => {
+    const at = [...new Set(shape.loops.flat().map((p) => (vertical ? p.x : p.y)))].sort((a, b) => a - b);
+    return at.slice(1).flatMap((to, i) => {
+      const from = at[i]!;
+      return shapeSpans(shape, box, vertical, (from + to) / 2).map(([a, b]) =>
+        vertical ? { x: from, y: a, w: to - from, h: b - a } : { x: a, y: from, w: b - a, h: to - from },
+      );
+    });
+  };
+  return [...slabs(false), ...slabs(true)];
+}

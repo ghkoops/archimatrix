@@ -466,11 +466,43 @@ export function deleteNode(text: string, map: SourceMap, id: string): Edit[] {
   }));
   const where = layoutOf(map, node);
   if (where?.placed) {
-    const grid = readGrid(text, where.layout);
-    for (const [r, c] of cellsOf(where.layout, id)) grid[r]![c] = ".";
-    edits.push(...writeGrid(text, where.layout, grid));
+    edits.push(...clearCells(text, where.layout, id));
   }
-  return dropContained(edits);
+  return dropContained([...edits, ...emptied(text, map, node, edits)]);
+}
+
+/** Take a node out of its matrix; inside a group, rows and columns left empty at the end go too. */
+function clearCells(text: string, layout: MapLayout, id: string): Edit[] {
+  const grid = readGrid(text, layout);
+  for (const [r, c] of cellsOf(layout, id)) grid[r]![c] = ".";
+  return writeGrid(text, layout, layout.owner === null ? grid : trimGrid(grid, 1, 1));
+}
+
+/**
+ * When `node` leaves its group as the last one in it: the group is a plain node again, without
+ * its layout, and without its block when nothing else is in there (`gone`: what goes anyway).
+ */
+function emptied(text: string, map: SourceMap, node: MapNode, gone: Edit[]): Edit[] {
+  const owner = map.nodes.find((n) => n.id === node.parent);
+  if (!owner || !isWrittenHere(text, owner) || map.nodes.some((n) => n.parent === owner.id && n.id !== node.id)) return [];
+  const block = blockOf(text, owner.idEnd, owner.end);
+  if (!block) return [];
+  const cuts = gone.filter((e) => e.text === "" && e.start > block.open && e.end <= block.close).map((e): [number, number] => [e.start, e.end]);
+  const layout = map.layouts.find((l) => l.owner === owner.id);
+  let layoutCut: Edit[] = [];
+  if (layout && layout.rows[0]!.start > block.open && layout.rows[0]!.start < block.close) {
+    const start = text.lastIndexOf("layout", layout.rows[0]!.start);
+    const end = text.indexOf("}", layout.rows[layout.rows.length - 1]!.end) + 1;
+    const [s, e] = wholeLines(text, start, end);
+    cuts.push([s, e]);
+    layoutCut = [{ start: s, end: e, text: "" }];
+  }
+  let rest = "";
+  for (let i = block.open + 1; i < block.close; i++) if (!cuts.some(([s, e]) => i >= s && i < e)) rest += text[i];
+  if (rest.trim()) return layoutCut;
+  let start = block.open;
+  while (start > owner.idEnd && /[ \t]/.test(text[start - 1]!)) start--;
+  return [{ start, end: block.close + 1, text: "" }];
 }
 
 /** Delete an edge (a partition arc deletes its partition statement). */
@@ -770,7 +802,7 @@ export function setTheme(text: string, name: string): Edit[] {
 
 /** Where a new declaration in `parent` (null: the diagram) goes: after its last node, else before its block's `}`. */
 function declarationPoint(text: string, map: SourceMap, parent: string | null): { at: number; indent: string; lead: string } | null {
-  const siblings = map.nodes.filter((n) => n.parent === parent && !n.inline);
+  const siblings = map.nodes.filter((n) => n.parent === parent && !n.inline && isWrittenHere(text, n));
   if (siblings.length) {
     const last = siblings.reduce((a, b) => (b.end > a.end ? b : a));
     return { at: lineEnd(text, last.end), indent: indentAt(text, last.start), lead: "\n" };
@@ -793,6 +825,145 @@ export function addNode(text: string, map: SourceMap, node: { kind: string; id: 
   if (!p) return [];
   const decl = `${node.kind} ${node.id}${node.label === null ? "" : ` "${node.label.replace(/(["\\])/g, "\\$1")}"`}`;
   return [{ start: p.at, end: p.at, text: p.lead ? `${p.lead}${p.indent}${decl}` : `${p.indent}${decl}\n` }];
+}
+
+// ------------------------------------------------------------------ groups
+
+/** Declared under its own id: not an instance of a template (whose source is the template's). */
+const isWrittenHere = (text: string, n: MapNode) => text.slice(n.idStart, n.idEnd) === n.id;
+
+/** An unused id for a new node of `kind` (`agent1`, `agent2`, …). */
+export function freshNodeId(text: string, map: SourceMap, kind: string): string {
+  const taken = (x: string) => map.nodes.some((n) => n.id === x || n.id.endsWith(`.${x}`)) || new RegExp(String.raw`(^|\W)${x}(?!\w)`).test(text);
+  return freshId(taken, `${kind}0`);
+}
+
+/** The nodes directly inside a node. */
+export const childrenOf = (map: SourceMap, id: string) => map.nodes.filter((n) => n.parent === id);
+
+/** Why nodes can't be put into `id`; null when they can (it then is, or becomes, a group). */
+export function groupProblem(text: string, map: SourceMap, id: string): string | null {
+  const n = map.nodes.find((x) => x.id === id);
+  if (!n) return `Unknown node "${id}"`;
+  if (n.kind === "channel" || n.kind === "relation" || n.kind === "nop") return `A ${n.kind === "nop" ? "NOP" : n.kind} can't contain other nodes`;
+  if (!isWrittenHere(text, n)) return `"${id}" comes from a template: change the template in the source`;
+  if (n.inline) return `"${id}" is declared inside an arc chain: give it a declaration of its own first`;
+  if (n.table) return `"${id}" has a table, so it can't contain other nodes`;
+  if (n.labels.length) return `"${id}" is a compact sequence, so it can't contain other nodes`;
+  const flag = n.kind === "place" && flagsAt(text, n.idEnd, n.end).flags.find((f) => f.flag === "marked" || f.flag === "stack" || f.flag === "return");
+  if (flag) return `"${id}" is ${flag.flag === "marked" ? "marked" : `a ${flag.flag} place`}, so it can't contain other nodes`;
+  if (childrenOf(map, id).some((c) => c.layoutOwner !== id)) return `The nodes of "${id}" are placed by the matrix around it: add to it in the source`;
+  const layout = map.layouts.find((l) => l.owner === id);
+  if (layout && !(layout.rows[0]!.start > n.start && layout.rows[0]!.end < n.end)) return `The layout of "${id}" comes from a template: change the template in the source`;
+  return null;
+}
+
+/** Write lines (indented for the block) at the end of a node's block; opens the block, or breaks a one-line block up. */
+function appendToBlock(text: string, node: MapNode, lines: (indent: string) => string): Edit[] {
+  const outer = indentAt(text, node.start);
+  const indent = `${outer}  `;
+  const block = blockOf(text, node.idEnd, node.end);
+  if (!block) return [{ start: node.end, end: node.end, text: ` {\n${lines(indent)}\n${outer}}` }];
+  const inner = text.slice(block.open + 1, block.close);
+  if (!inner.trim()) return [{ start: block.open + 1, end: block.close, text: `\n${lines(indent)}\n${outer}` }];
+  const at = lineStart(text, block.close);
+  if (inner.includes("\n") && !text.slice(at, block.close).trim()) return [{ start: at, end: at, text: `${lines(indent)}\n` }];
+  const tail = block.close - (inner.length - inner.trimEnd().length);
+  const edits: Edit[] = [{ start: tail, end: block.close, text: `\n${lines(indent)}\n${outer}` }];
+  if (!inner.includes("\n")) edits.unshift({ start: block.open + 1, end: block.open + 1 + (inner.length - inner.trimStart().length), text: `\n${indent}` });
+  return edits;
+}
+
+/** Put `token` into a matrix: at `at` (it may lie past the edges), else in the first free cell, else in a new row (one row: column). */
+function placeInLayout(text: string, layout: MapLayout, token: string, at: [number, number] | null): Edit[] | string {
+  let g = readGrid(text, layout);
+  let [r, c] = at ?? [-2, -2];
+  if (!at) {
+    r = g.findIndex((row) => row.includes("."));
+    if (r >= 0) c = g[r]!.indexOf(".");
+    else [r, c] = g.length === 1 && g[0]!.length > 1 ? [0, g[0]!.length] : [g.length, 0];
+  }
+  const pad: GridPad = { top: Math.max(0, -r), left: Math.max(0, -c), bottom: Math.max(0, r - (g.length - 1)), right: Math.max(0, c - (g[0]!.length - 1)) };
+  g = padGrid(g, pad);
+  if (g[r + pad.top]![c + pad.left] !== ".") return "That cell is taken: use an empty cell";
+  g[r + pad.top]![c + pad.left] = token;
+  return writeGrid(text, layout, g);
+}
+
+/** Declare `decl` (its first line without indentation) as `token` in the scope `owner` (null: the diagram) and place it. */
+function putInScope(text: string, map: SourceMap, owner: string | null, token: string, decl: (indent: string) => string, at: [number, number] | null): Edit[] | string {
+  const layout = map.layouts.find((l) => l.owner === owner);
+  const cells = layout ? placeInLayout(text, layout, token, at) : [];
+  if (typeof cells === "string") return cells;
+  if (owner === null) {
+    const p = declarationPoint(text, map, null)!;
+    const code = `${p.indent}${decl(p.indent)}`;
+    return [{ start: p.at, end: p.at, text: p.lead ? `${p.lead}${code}` : `${code}\n` }, ...cells];
+  }
+  const problem = groupProblem(text, map, owner);
+  if (problem) return problem;
+  const node = map.nodes.find((n) => n.id === owner)!;
+  // The first node in it: with a matrix, so more can be placed around it.
+  const fresh = !layout && !childrenOf(map, owner).length;
+  return [...appendToBlock(text, node, (i) => `${fresh ? `${i}layout {\n${i}  ${token}\n${i}}\n` : ""}${i}${decl(i)}`), ...cells];
+}
+
+/**
+ * Add a new node inside `parent`; a node without any becomes a group by it (block and layout
+ * matrix are added). `at`: the matrix cell (null: the first free one). A message when it can't be.
+ */
+export function addInside(text: string, map: SourceMap, parent: string, kind: string, at: [number, number] | null = null): { edits: Edit[]; id: string } | string {
+  const problem = groupProblem(text, map, parent);
+  if (problem) return problem;
+  const id = freshNodeId(text, map, kind);
+  const edits = putInScope(text, map, parent, id, () => `${kind} ${id}`, at);
+  return typeof edits === "string" ? edits : { edits, id };
+}
+
+/** Why a node can't move to another scope; null when it can. */
+export function reparentProblem(text: string, map: SourceMap, id: string): string | null {
+  const n = map.nodes.find((x) => x.id === id);
+  if (!n) return `Unknown node "${id}"`;
+  if (n.kind === "lane") return "Lanes can't be moved into or out of a node";
+  if (!isWrittenHere(text, n)) return `"${id}" comes from a template: change the template in the source`;
+  if (n.inline) return `"${id}" is declared inside an arc chain: give it a declaration of its own first`;
+  if (n.layoutOwner !== n.parent) return `"${id}" is placed by the matrix around its lane: move it in the source`;
+  return null;
+}
+
+/**
+ * Move a node (with everything in it) into the node `target`, or to the diagram (null): its
+ * declaration and its matrix cell. Edges stay, ids are global. Its `align` attributes go: they
+ * were about its old place. `at`: the matrix cell there (null: a free one). A message when it can't be.
+ */
+export function moveToScope(text: string, map: SourceMap, id: string, target: string | null, at: [number, number] | null = null): Edit[] | string {
+  const node = map.nodes.find((n) => n.id === id);
+  const problem = reparentProblem(text, map, id);
+  if (!node || problem) return problem ?? "";
+  if (target === node.parent) return [];
+  if (target !== null && subtree(map, id).has(target)) return `"${target}" is inside "${id}"`;
+  // Out of a group: next to it, when there is room.
+  const old = map.nodes.find((n) => n.id === node.parent);
+  const layout = map.layouts.find((l) => l.owner === target);
+  if (!at && old && layout && old.parent === target) {
+    const cells = cellsOf(layout, old.id);
+    if (cells.length) at = freeCellNear(readGrid(text, layout), cells[0]![0], cells[0]![1]);
+  }
+  const unaligned = applyEdits(text, setAlign(text, node, null));
+  const decl = unaligned.slice(node.start, node.end + unaligned.length - text.length);
+  const from = indentAt(text, node.start);
+  const indented = (indent: string) =>
+    decl
+      .split("\n")
+      .map((l, i) => (i && l.startsWith(from) ? indent + l.slice(from.length) : l))
+      .join("\n");
+  const put = putInScope(text, map, target, id, indented, at);
+  if (typeof put === "string") return put;
+  const [start, end] = wholeLines(text, node.start, node.end);
+  const out: Edit[] = [{ start, end, text: "" }];
+  const where = layoutOf(map, node);
+  if (where?.placed) out.push(...clearCells(text, where.layout, id));
+  return [...dropContained([...out, ...emptied(text, map, node, out)]), ...put];
 }
 
 /** Add an edge `from op to` after the last edge (else at the end). */

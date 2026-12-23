@@ -6,20 +6,25 @@ import { idAt, occurrences, rename } from "./rename.js";
 import { toggleNotation } from "./notation.js";
 import { openThemeConfigurator } from "./themedialog.js";
 import { CanvasEditor } from "./canvasedit.js";
-import { OP_NAMES, opsBetween } from "./connect.js";
+import { NODE_KINDS, OP_NAMES, opsBetween } from "./connect.js";
 import { complete, filter, flagsFor, setPalette, iconItems, matchedKeyword, styleAttrs, type Completion, type CompletionResult, type StyleAttr } from "./complete.js";
 import { iconKeywords, loadIconTags } from "./icontags.js";
 import { linesToText, rawToText, textToLines, textToRaw } from "./richedit.js";
 import type { Run } from "../../src/render/rich.js";
 import {
   addClass,
+  addInside,
   applyEdits,
   attrValue,
   CLASS_NAME,
   cellsOf,
+  childrenOf,
   deleteEdge,
   deleteNode,
   duplicateNode,
+  groupProblem,
+  moveToScope,
+  reparentProblem,
   reverseEdge,
   setAlign,
   setEdgeOp,
@@ -1598,7 +1603,7 @@ const panelPreview = $("panel-preview");
 /** A node (`label`: one row of its compact sequence, by label index) or an edge. */
 type CtxTarget = { kind: "node"; id: string; label?: number } | { kind: "edge"; index: number };
 let ctx: CtxTarget | null = null;
-let ctxPanel: "label" | "move" | "style" | "type" | null = null;
+let ctxPanel: "label" | "move" | "style" | "type" | "group" | null = null;
 /** The Move panel's mode, and the first corner picked in Resize mode. */
 let moveMode: "move" | "resize" = "move";
 let resizeCorner: [number, number] | null = null;
@@ -1684,6 +1689,89 @@ function refreshContext() {
   canvasEditor?.redraw();
 }
 
+/** The Group panel: the nodes inside `id` (add, move in, take out, delete), and leaving the group it is in. */
+function renderGroupPanel(id: string) {
+  const map = ctxInfo()!.map;
+  const text = doc();
+  const kids = childrenOf(map, id);
+  const node = map.nodes.find((n) => n.id === id)!;
+  const problem = groupProblem(text, map, id);
+  const kinds = NODE_KINDS[latest?.stats?.type ?? diagramType(text)] ?? [];
+  const icon = (name: string) => `<svg class="icon"><use href="#i-${name}" /></svg>`;
+  const list = kids
+    .map(
+      (c) => `<div class="ctx-child"><button type="button" class="ctx-child-id" data-child="${escapeHtml(c.id)}" title="Select it"><span class="mono">${escapeHtml(c.id)}</span> <span class="muted">${c.kind}</span></button>
+        <button type="button" data-out="${escapeHtml(c.id)}" title="Take it out of ${escapeHtml(id)} (keeps the node and its edges)">Take out</button>
+        <button type="button" class="ctx-clear" data-del="${escapeHtml(c.id)}" aria-label="Delete ${escapeHtml(c.id)}" title="Delete it (with its edges)">${icon("delete")}</button></div>`,
+    )
+    .join("");
+  ctxPop.innerHTML = `<div class="ctx-head"><span>${kids.length ? `Inside <b>${escapeHtml(id)}</b>` : `Turn <b>${escapeHtml(id)}</b> into a group`}</span></div>
+    ${list}
+    ${
+      problem
+        ? `<p class="ctx-note">${escapeHtml(problem)}.</p>`
+        : `${kids.length ? `<div class="ctx-sub">Add</div>` : `<p class="ctx-note">A group is a node with nodes inside. Add the first one:</p>`}
+      <div class="ctx-add-kinds">${kinds.map((k) => `<button type="button" data-add="${k}">${icon("plus")}${k}</button>`).join("")}
+      <button type="button" data-pick title="Then click the node on the diagram">Existing node…</button></div>`
+    }
+    ${node.parent === null ? "" : `<div class="ctx-sub">Is inside ${escapeHtml(node.parent)}</div><button type="button" class="ctx-link" data-out="${escapeHtml(id)}">Take ${escapeHtml(id)} out of ${escapeHtml(node.parent)}</button>`}`;
+  const move = (child: string, target: string | null) => {
+    const m = currentMap();
+    if (!m) return;
+    const edits = moveToScope(doc(), m, child, target);
+    if (typeof edits === "string") return toast(edits, "error");
+    if (applySourceEdits(edits)) toast(target === null || target !== id ? `Took "${child}" out of its group` : `Moved "${child}" into "${id}"`);
+    else if (target === id) toast(`"${child}" already is in "${id}"`);
+  };
+  for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-child]")) {
+    b.addEventListener("click", () => {
+      ctx = { kind: "node", id: b.dataset.child! };
+      ctxPanel = null;
+      refreshContext();
+    });
+  }
+  for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-out]")) {
+    const child = map.nodes.find((n) => n.id === b.dataset.out)!;
+    const why = reparentProblem(text, map, child.id);
+    b.disabled = why !== null;
+    if (why) b.title = why;
+    b.addEventListener("click", () => move(child.id, map.nodes.find((n) => n.id === child.parent)?.parent ?? null));
+  }
+  for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-del]")) b.addEventListener("click", () => deleteNodeById(b.dataset.del!));
+  for (const b of ctxPop.querySelectorAll<HTMLButtonElement>("[data-add]")) {
+    b.addEventListener("click", () => {
+      const m = currentMap();
+      const added = m && addInside(doc(), m, id, b.dataset.add!);
+      if (!added) return;
+      if (typeof added === "string") return toast(added, "error");
+      if (!applySourceEdits(added.edits)) return;
+      ctx = { kind: "node", id: added.id };
+      ctxPanel = "label";
+    });
+  }
+  ctxPop.querySelector("[data-pick]")?.addEventListener("click", () => {
+    toast(`Click the node to move into ${id} (Esc cancels)`);
+    canvasEditor!.pickNode((child) => move(child, id));
+  });
+}
+
+/** Delete a node unless arc chains hold it; returns whether it is gone. */
+function deleteNodeById(id: string): boolean {
+  const map = currentMap();
+  const node = map?.nodes.find((n) => n.id === id);
+  if (!map || !node) return false;
+  // A chain line holds other arcs (and nodes) too: deleting its lines would take them along.
+  const ids = subtree(map, id);
+  if (node.inline || map.edges.some((e) => e.chain && (ids.has(e.from) || ids.has(e.to)))) {
+    selectInSource(node.start, node.end);
+    toast(`"${id}" is part of an arc chain: edit the chain in the source`, "error");
+    return false;
+  }
+  if (!applySourceEdits(deleteNode(doc(), map, id))) return false;
+  toast(`Deleted "${id}" (Ctrl+Z restores it)`);
+  return true;
+}
+
 /** Keep the bar above its element (below it near the top), inside the canvas. */
 function placeContext() {
   if (!ctx || ctxBar.hidden) return;
@@ -1757,6 +1845,7 @@ function runAction(act: string) {
     case "move":
     case "style":
     case "type":
+    case "group":
       ctxPanel = ctxPanel === act ? null : act;
       return refreshContext();
     case "def":
@@ -1781,17 +1870,17 @@ function runAction(act: string) {
       return;
     }
     case "delete": {
-      const name = node ? `"${node.id}"` : edge!.partition ? "the partition" : "the edge";
-      // A chain line holds other arcs (and nodes) too: deleting its lines would take them along.
-      const ids = node ? subtree(map, node.id) : new Set<string>();
-      const inChain = node ? node.inline || map.edges.some((e) => e.chain && (ids.has(e.from) || ids.has(e.to))) : edge!.chain;
-      if (inChain) {
-        selectInSource(node ? node.start : edge!.start, node ? node.end : edge!.end);
-        return toast(`${node ? `"${node.id}" is part of` : "This arc is part of"} an arc chain: edit the chain in the source`, "error");
+      if (node) {
+        if (deleteNodeById(node.id)) closeContext();
+        return;
       }
-      if (!applySourceEdits(node ? deleteNode(text, map, node.id) : deleteEdge(text, edge!))) return;
+      if (edge!.chain) {
+        selectInSource(edge!.start, edge!.end);
+        return toast("This arc is part of an arc chain: edit the chain in the source", "error");
+      }
+      if (!applySourceEdits(deleteEdge(text, edge!))) return;
       closeContext();
-      toast(`Deleted ${name} (Ctrl+Z restores it)`);
+      toast(`Deleted ${edge!.partition ? "the partition" : "the edge"} (Ctrl+Z restores it)`);
     }
   }
 }
@@ -2147,7 +2236,7 @@ function toggleCode(root: HTMLElement) {
 /** The open panel (label, move or style) for the current target. */
 /** Style panel groups (attributes not listed here go to "Other"). */
 /** Text attributes: edited in the Label panel, with the text colour. */
-const TEXT_KEYS = ["label", "font", "font-family", "font-size", "font-style", "font-weight"];
+const TEXT_KEYS = ["label", "text-align", "font", "font-family", "font-size", "font-style", "font-weight"];
 const STYLE_GROUPS: [string, string[]][] = [
   ["Size", ["min-width", "min-height"]],
   ["Align", ["align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle"]],
@@ -2411,6 +2500,7 @@ function renderPanel() {
     ctxPop.querySelector(".ctx-link")?.addEventListener("click", () => commit(null));
     return;
   }
+  if (ctxPanel === "group" && node) return renderGroupPanel(node.id);
   if (ctxPanel === "type" && edge) {
     const kind = (id: string) => map.nodes.find((n) => n.id === id)?.kind ?? "";
     const type = latest?.stats?.type ?? diagramType(text);
@@ -3499,7 +3589,7 @@ function titleBlockDiagram(text: string): string | null {
   if (!m) return null;
   const v = m[1]!.trim();
   if (v.startsWith('"')) return v.slice(1, -1).replace(/\\(["\\n])/g, (_, c: string) => (c === "n" ? " " : c)).trim() || null;
-  return v.replace(/\s*\/\/.*$/, "").trim() || null;
+  return v.replace(/\s*\/\/.*$/, "").replace(/\\n/g, " ").trim() || null;
 }
 
 /** File name for downloads and messages: the diagram's title, else the title block's `diagram:`, else "diagram". */

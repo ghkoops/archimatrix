@@ -16,7 +16,12 @@ import {
   attrValue,
   cellsOf,
   edgeDecl,
-  freshId,
+  freshNodeId,
+  addInside,
+  childrenOf,
+  groupProblem,
+  moveToScope,
+  reparentProblem,
   layoutOf,
   moveInGrid,
   nodeDecl,
@@ -372,6 +377,20 @@ export class CanvasEditor {
     const anchor: [number, number] | null = cells.length || !grid ? null : [trackAt(grid.y, grid.h, grid.gapY, box.y + box.h / 2), trackAt(grid.x, grid.w, grid.gapX, box.x + box.w / 2)];
     let layer: SVGGElement | null = null;
     const start = this.pressAt;
+    /** The other scope it would move to (null: the diagram), and the cell there. */
+    let into: { scope: string | null; at: [number, number] | null; taken: boolean } | null = null;
+    const movable = reparentProblem(text, cur.map, id) === null;
+    const own = subtree(cur.map, id);
+    const groups = movable ? groupIds(cur.map).filter((g) => !own.has(g) && groupProblem(text, cur.map, g) === null) : [];
+    /** The scope under the pointer: the innermost group; its own a little past its box too. */
+    const scopeAt = (p: Pt): string | null => {
+      if (!movable) return node.parent;
+      const area = (g: string) => cur.geometry.boxes[g]!.w * cur.geometry.boxes[g]!.h;
+      const best = groups.filter((g) => cur.geometry.boxes[g] && inBox(cur.geometry.boxes[g]!, p)).sort((a, b) => area(a) - area(b))[0] ?? null;
+      const home = node.parent !== null ? cur.geometry.boxes[node.parent] : undefined;
+      const outward = best === null || ancestors(cur.map, node.parent ?? "").has(best);
+      return home && outward && inBox(home, p, LEAVE) ? node.parent : best;
+    };
     let result: { dest: [number, number]; pad: GridPad; align: { value: string; same: boolean } | null } | null = null;
     const excluded = new Set([...subtree(cur.map, id), ...ancestors(cur.map, id)]);
     const others = Object.entries(cur.geometry.boxes).filter(([k]) => !excluded.has(k) && cur.map.nodes.some((n) => n.id === k));
@@ -382,8 +401,30 @@ export class CanvasEditor {
         const dx = p.x - start.x;
         const dy = p.y - start.y;
         let ghost = { x: box.x + dx, y: box.y + dy, w: box.w, h: box.h };
-        // Cell under the ghost's first cell (a new row / column past the edges).
         result = null;
+        into = null;
+        const scope = scopeAt(p);
+        if (scope !== node.parent) {
+          const target = cur.map.layouts.find((l) => l.owner === scope);
+          const tracks = cur.geometry.grids[scope ?? ""];
+          if (scope !== null) el(layer, "rect", { class: "am-target", ...rect(cur.geometry.boxes[scope]!) });
+          let at: [number, number] | null = null;
+          let taken = false;
+          if (target && tracks) {
+            const cell: [number, number] = [trackAt(tracks.y, tracks.h, tracks.gapY, p.y), trackAt(tracks.x, tracks.w, tracks.gapX, p.x)];
+            const cells = readGrid(text, target);
+            taken = (cells[cell[0]]?.[cell[1]] ?? ".") !== ".";
+            // Over a node of the group: any free cell of it will do. In the diagram the cell counts.
+            if (!taken) el(layer, "rect", { class: "am-cell", ...cellRect(tracks, cell[0], cell[1], 0, 0) });
+            at = taken && scope !== null ? null : cell;
+            taken &&= scope === null;
+          }
+          into = { scope, at, taken };
+          el(layer, "rect", { class: "am-ghost", ...rect(ghost) });
+          this.tag(layer, { x: ghost.x, y: ghost.y }, taken ? "cell is taken" : scope === null ? `out of ${node.parent}` : `into ${scope}`);
+          return;
+        }
+        // Cell under the ghost's first cell (a new row / column past the edges).
         if (grid && typeof base !== "string" && (cells.length || anchor)) {
           const own = cells.length ? cells : [anchor!];
           const r0 = Math.min(...own.map((c) => c[0]));
@@ -419,6 +460,13 @@ export class CanvasEditor {
       },
       drop: () => {
         layer?.remove();
+        if (into) {
+          if (into.taken) return this.host.toast("That cell is taken: drop on an empty cell", "error");
+          const edits = moveToScope(text, cur.map, id, into.scope, into.at);
+          if (typeof edits === "string") return this.host.toast(edits, "error");
+          if (this.host.apply(edits)) this.host.toast(into.scope === null ? `Moved ${id} out of ${node.parent}` : `Moved ${id} into ${into.scope}`);
+          return;
+        }
         if (typeof base === "string") return this.host.toast(base, "error");
         if (!result) return;
         const g = padGrid(base.grid, result.pad);
@@ -537,8 +585,7 @@ export class CanvasEditor {
   private addConnected(node: MapNode, c: Connection, side: Side, at: Pt | null) {
     const cur = this.host.current()!;
     const text = this.host.doc();
-    const taken = (x: string) => cur.map.nodes.some((n) => n.id === x || n.id.endsWith(`.${x}`)) || new RegExp(String.raw`(^|\W)${x}(?!\w)`).test(text);
-    const id = freshId(taken, `${c.toKind}0`);
+    const id = freshNodeId(text, cur.map, c.toKind);
     const edits: Edit[] = [...addNode(text, cur.map, { kind: c.toKind, id, label: null, parent: node.parent })];
     if (!edits.length) return this.host.toast(`Can't declare a node next to ${node.id} here (inside a template instance?): add it in the source`, "error");
     const where = layoutOf(cur.map, node);
@@ -620,27 +667,26 @@ export class CanvasEditor {
   }
 
   /** The matrix cell at a diagram point: in the innermost compound with a layout around it, else the diagram's. */
-  private cellAt(p: Pt): { owner: string | null; row: number; col: number; free: boolean; area: { x: number; y: number; width: number; height: number } | null } | null {
+  private cellAt(p: Pt): { owner: string | null; row: number; col: number; free: boolean; inMatrix: boolean; area: { x: number; y: number; width: number; height: number } | null } | null {
     const cur = this.host.current();
     if (!cur) return null;
     let owner: string | null = null;
     let size = Infinity;
-    for (const l of cur.map.layouts) {
-      if (l.owner === null) continue;
-      const b = cur.geometry.boxes[l.owner];
-      const g = cur.geometry.grids[l.owner];
-      if (!b || !g || p.x < b.x || p.x > b.x + b.w || p.y < b.y || p.y > b.y + b.h || b.w * b.h >= size) continue;
-      owner = l.owner;
+    for (const id of groupIds(cur.map)) {
+      const b = cur.geometry.boxes[id];
+      if (!b || !inBox(b, p) || b.w * b.h >= size) continue;
+      owner = id;
       size = b.w * b.h;
     }
     const g = cur.geometry.grids[owner ?? ""];
     const layout = cur.map.layouts.find((l) => l.owner === owner);
-    if (!g || !layout) return { owner, row: 0, col: 0, free: true, area: null };
+    // Without a matrix the node is placed automatically, somewhere in the group (or the diagram).
+    if (!g || !layout) return { owner, row: 0, col: 0, free: true, inMatrix: false, area: owner === null ? null : rect(cur.geometry.boxes[owner]!) };
     const row = trackAt(g.y, g.h, g.gapY, p.y);
     const col = trackAt(g.x, g.w, g.gapX, p.x);
     const grid = readGrid(this.host.doc(), layout);
     const free = (grid[row]?.[col] ?? ".") === ".";
-    return { owner, row, col, free, area: cellRect(g, row, col, 0, 0) };
+    return { owner, row, col, free, inMatrix: true, area: cellRect(g, row, col, 0, 0) };
   }
 
   private place(p: Pt) {
@@ -651,8 +697,14 @@ export class CanvasEditor {
     const spot = this.cellAt(p);
     if (!spot) return;
     const text = this.host.doc();
-    const taken = (x: string) => cur.map.nodes.some((n) => n.id === x || n.id.endsWith(`.${x}`)) || new RegExp(String.raw`(^|\W)${x}(?!\w)`).test(text);
-    const id = freshId(taken, `${placing.kind}0`);
+    if (spot.owner !== null) {
+      if (!spot.free) return this.host.toast("That cell is taken: click an empty cell, or use Group in the context bar of the node around it", "error");
+      const added = addInside(text, cur.map, spot.owner, placing.kind, spot.area && spot.inMatrix ? [spot.row, spot.col] : null);
+      if (typeof added === "string") return this.host.toast(added, "error");
+      if (this.host.apply(added.edits)) this.host.selectLater({ kind: "node", id: added.id }, "label");
+      return;
+    }
+    const id = freshNodeId(text, cur.map, placing.kind);
     const edits: Edit[] = addNode(text, cur.map, { kind: placing.kind, id, label: null, parent: spot.owner });
     if (!edits.length) return this.host.toast(`Can't declare a node in ${spot.owner} (a template instance?): add it in the source`, "error");
     const layout = cur.map.layouts.find((l) => l.owner === spot.owner);
@@ -1060,6 +1112,14 @@ function nextFree(g: string[][], cells: [number, number][], side: Side): [number
   for (let r = r0 - 1; r >= 0; r--) if (free(r, c0)) return [r, c0];
   return [-1, c0];
 }
+
+const inBox = (b: Box, p: Pt, margin = 0) => p.x >= b.x - margin && p.x <= b.x + b.w + margin && p.y >= b.y - margin && p.y <= b.y + b.h + margin;
+
+/** Nodes with nodes inside, laid out by themselves (not lanes whose nodes the outer matrix places). */
+const groupIds = (map: SourceMap) => map.nodes.filter((n) => childrenOf(map, n.id).some((c) => c.layoutOwner === n.id)).map((n) => n.id);
+
+/** How far past its group's box a dragged node still adds a row or column to it, before it leaves the group. */
+const LEAVE = 28;
 
 /** Cells of `token` in a grid. */
 function cellsOf2(grid: string[][], token: string): [number, number][] {

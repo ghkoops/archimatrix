@@ -3096,6 +3096,60 @@ textarea.tc-input {
   cursor: pointer;
 }
 
+.ctx-child {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.ctx-child-id {
+  flex: 1;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-child button:not(.ctx-clear),
+.ctx-add-kinds button {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--on-surface);
+  font: 12px var(--font-body);
+  cursor: pointer;
+}
+
+.ctx-child button:not(.ctx-clear):hover:not(:disabled),
+.ctx-add-kinds button:hover {
+  background: var(--surface-container);
+}
+
+.ctx-child button:disabled {
+  color: var(--outline);
+  cursor: default;
+}
+
+.ctx-add-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ctx-add-kinds button {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  border-color: var(--outline-variant);
+}
+
+.ctx-add-kinds .icon {
+  width: 14px;
+  height: 14px;
+}
+
 .ctx-types button:hover,
 .ctx-reverse:hover {
   background: var(--surface-container);

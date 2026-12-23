@@ -71,7 +71,7 @@ layout {
 - One line per matrix row. Cells are separated by whitespace.
 - Each cell is an id, `.` (empty) or `...` (ellipsis: three dots for "more of the same", e.g. `server_1 ... server_n`). The dots run horizontally, vertically when nodes sit above/below and none beside, or diagonally (`⋱` / `⋰`) when the only neighbouring nodes are diagonal, e.g. `node_1 . / . ... / . . node_m` (three rows) for dots from `node_1` down to `node_m`. A column or row that holds a `...` and otherwise only `.` cells or nodes spanning other tracks is narrow by default (20px) and doesn't take extra space; edges avoid the dots.
 - Repeating an id across cells makes it span them. The cells can form any shape (rectangle, L, T, U, …) as long as they are connected side by side. Diagonal-only contact or separate groups are errors.
-- A non-rectangular node is drawn as the outline of its cells, with the gaps between them filled in. Storages get rounded corners. The label is centered in the largest rectangle inside the shape, and edges attach at the center of the outline on each side.
+- A non-rectangular node is drawn as the outline of its cells, with the gaps between them filled in. Storages get rounded corners. The label is centered in the largest rectangle inside the shape, and edges attach at the center of the outline on each side. A port with a position (`a.right_75`) lies on the outline as well: in the notch of an L, on the notch's edge.
 - Nodes with children must occupy a rectangle.
 - All rows must have the same number of cells.
 - Every node declared in a scope must appear in that scope's layout, and every id in the layout must be declared in that scope.
@@ -277,7 +277,7 @@ titleblock {
 }
 ```
 
-- Fields: `project`, `diagram`, `description`, `company`, `creator`, `reviewer`, `date`, `version`. Empty fields are left out. Values are taken as written up to `;`, a line break or `//` (runs of spaces become one); use a `"string"` for text containing `;`. Markdown works as in labels; the description wraps.
+- Fields: `project`, `diagram`, `description`, `company`, `creator`, `reviewer`, `date`, `version`. Empty fields are left out. Values are taken as written up to `;`, a line break or `//` (runs of spaces become one); use a `"string"` for text containing `;`. `\n` breaks the line, quoted or not (`\\n` for a literal `\n`). Markdown works as in labels; the description wraps.
 - Layout: project (bold), diagram, description on their own rows; company · creator · reviewer; date · version. Each cell has a small caption.
 - `frame: on` draws a border around the whole drawing, with the title block in its corner. `frame: off` draws only the block.
 - If the corner holds part of the diagram (a node, an edge, a label), the drawing grows (down for a bottom block, up for a top one), so the block never covers anything.
@@ -614,7 +614,7 @@ All texts (labels, edge labels, the title) support basic Markdown:
 | `1. item` at line start | numbered list item |
 | `\*`, `\_`, `` \` ``, `\\` | the literal character |
 
-Use `\n` in a string for line breaks. Wrapped list items get a hanging indent, and a label that contains a list is left-aligned inside its label area. Unclosed markers stay literal text.
+Use `\n` in a string for line breaks. Wrapped list items get a hanging indent, and a label that contains a list is left-aligned inside its label area (`text-align: center` centers it). Unclosed markers stay literal text.
 
 ## Styling
 
@@ -631,6 +631,7 @@ Attributes are `key: value` pairs inside `{ }`. As in CSS, attributes on the sam
 | `font-family` | `font-family: "Inter"` |
 | `font-size` | `font-size: 14` |
 | `label` | `label: top center`, `label: left`, `label: bottom end`: label position `top\|bottom\|left\|right\|center` with alignment `start\|center\|end` along that side (nodes default `center`; a direction works too: `bottom left` = `bottom start`, `right bottom` = `right end`). Defaults: leaf nodes `center`, compound agents `top start`, compound storages `top center`. Compound nodes reserve the label's space on that side; compound storages also reserve it on the opposite side, so the children sit centered between the rounded ends On edges: `top`/`bottom` for horizontal lines, `left`/`right` for vertical ones, `center` on the line; the label moves to the longest segment that can take the side, and only an edge without one keeps the default (below / left). The alignment aligns multi-line text inside the label block (default: towards the line, centered above/below). On `-R>` the R marker moves to the other side |
+| `text-align` | `text-align: left\|center\|right`: how the lines of a node or edge label line up inside its text block; the block itself stays where `label` puts it. Default: left for labels with a list, else by the label's position |
 | `table-align` | storages with a table: `table-align: bottom right`, `table-align: left` (see [Tables](#tables)) |
 | `r-marker` | `-R>` edges: `r-marker: top\|bottom\|left\|right` puts the `R▶` marker on that side of the channel circle. Default: above horizontal and right of vertical lines, on the other side if the label is there; on a bend, a side the line doesn't use |
 | `responder` | `channel` nodes: `responder: <agent>` makes the shared channel a request/response channel towards that agent (see [Shared channels](#shared-channels)); `r-marker` on the channel node places its marker |

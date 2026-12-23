@@ -194,6 +194,25 @@ describe("matrix layout", () => {
     expect(edge!.points[1]!.x).toBeCloseTo(b.x + b.w / 2);
   });
 
+  it("attaches edges to the outline of an L-shaped node, not to its bounding box", async () => {
+    const { routeEdges } = await import("../src/index.js");
+    const route = (edge: string) => {
+      const { model, layout } = compile(
+        `diagram fmc-block\n${sizing}layout {\n  l l r\n  l s r\n  l s r\n}\nagent l\nagent s\nagent r\n${edge}\n`,
+      );
+      return routeEdges(model!, layout!.boxes, layout!.lanes, layout!.headers, layout!.shapes, layout!.radii)[0]!.points;
+    };
+    // l covers x 0-100 (all rows) and x 0-220 (first row, y 0-50); s sits in the notch at 120,60.
+    const across = [{ x: 100, y: 127.5 }, { x: 120, y: 127.5 }];
+    expect(route("l.right_75 -> s")).toEqual(across);
+    expect(route("l.right_75 -> s { route-x: s left }")).toEqual(across);
+    expect(route("s -> l.right_75")).toEqual([...across].reverse());
+    // Without a port: straight down from the arm above s.
+    expect(route("l -> s")).toEqual([{ x: 170, y: 50 }, { x: 170, y: 60 }]);
+    // Past s: out of the arm that reaches the right side.
+    expect(route("l -> r")).toEqual([{ x: 220, y: 25 }, { x: 240, y: 25 }]);
+  });
+
   it("aligns channels of parallel edges crossing the same gap", async () => {
     const { routeEdges } = await import("../src/index.js");
     const { model, layout } = compile(

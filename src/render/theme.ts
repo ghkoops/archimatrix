@@ -30,6 +30,8 @@ export interface Style {
   /** Where the node label sits (`label: top center`); null = default for the node kind. */
   labelSide: LabelSide | null;
   labelAlign: LabelAlign | null;
+  /** How a label's lines line up inside its text block; null = automatic (lists left, else by the label's place). */
+  textAlign: "left" | "center" | "right" | null;
   /** Storages with a table: where the table sits in the space the label leaves (null = default). */
   tableX: "left" | "center" | "right" | null;
   tableY: "top" | "center" | "bottom" | null;
@@ -153,6 +155,7 @@ const base: Style = {
   cornerRadius: null,
   labelSide: null,
   labelAlign: null,
+  textAlign: null,
   align: null,
   alignGap: null,
   routeX: null,
@@ -213,7 +216,7 @@ export const defaultTheme: Theme = {
   },
 };
 
-const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y", "font-style", "font-weight", "min-width", "min-height"]);
+const KNOWN = new Set(["fill", "stroke", "stroke-width", "color", "font", "font-size", "font-family", "human-size", "corner-radius", "label", "text-align", "align", "align-top", "align-bottom", "align-left", "align-right", "align-center", "align-middle", "table-align", "channel-at", "relation-at", "r-marker", "responder", "shape", "start", "display", "card-from", "card-to", "role-from", "role-to", "arrow", "capacity", "weight", "icon", "image", "icon-position", "icon-size", "icon-color", "border", "stroke-dasharray", "route-x", "route-y", "font-style", "font-weight", "min-width", "min-height"]);
 const LABEL_SIDES = new Set(["top", "bottom", "left", "right", "center"]);
 const LABEL_ALIGNS = new Set(["start", "center", "end"]);
 
@@ -290,6 +293,10 @@ export function applyAttrs(style: Style, attrs: Attr[], diagnostics?: Diagnostic
         s.labelAlign = (align as LabelAlign | undefined) ?? null;
         break;
       }
+      case "text-align":
+        if ((first === "left" || first === "center" || first === "right") && a.values.length === 1) s.textAlign = first;
+        else diagnostics?.push(warning(`Invalid text-align "${a.values.join(" ")}" (expected: left|center|right)`, a.loc));
+        break;
       case "align":
         // Edges: align: <id>, or align: <node> <node> (the gap between them).
         // Nodes: align: <id> <top|bottom|left|right …>.

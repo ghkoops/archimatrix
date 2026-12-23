@@ -145,7 +145,15 @@ function drawNode(g: Grid, n: ModelNode, layout: LayoutResult, model: Model) {
     human.forEach((h, i) => g.text(top - 1 + i, fx, h));
     lines.forEach((l, i) => g.text(top + i, tx, l));
   } else {
-    block.forEach((l, i) => g.text(top + i, x + Math.round((width - l.length) / 2) * (align === "center" || side === "center" ? 1 : 0), l));
+    const share = align === "center" || side === "center" ? 0.5 : 0;
+    const textShare = s.textAlign ? { left: 0, center: 0.5, right: 1 }[s.textAlign] : share;
+    // `text-align` moves lines inside the text's own block; the figure stays.
+    const textW = Math.max(...lines.map((l) => l.length), 0);
+    const textX = Math.round((width - textW) * share);
+    block.forEach((l, i) => {
+      const own = s.textAlign !== null && lines.includes(l);
+      g.text(top + i, x + (own ? textX + Math.round((textW - l.length) * textShare) : Math.round((width - l.length) / 2) * (share ? 1 : 0)), l);
+    });
   }
   if (table) drawTable(g, table);
 }

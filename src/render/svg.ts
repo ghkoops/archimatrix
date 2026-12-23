@@ -1,6 +1,7 @@
 import type { Point } from "../layout/route.js";
 import type { Style } from "./theme.js";
-import { MONOSPACE, type RichLine } from "./rich.js";
+import { lineWidth, MONOSPACE, type RichLine } from "./rich.js";
+import type { MeasureText } from "./text.js";
 
 /** Round to 2 decimals for compact, stable output. */
 export const n = (v: number): string => String(Math.round(v * 100) / 100);
@@ -84,6 +85,18 @@ export function textBlock(
     fill: s.color,
     "text-anchor": anchor,
   })}>${spans}</text>`;
+}
+
+/**
+ * `textBlock` for a label: `text-align` lines its lines up inside the block, which stays where
+ * `x` and `anchor` (used as they are without a `text-align`) put it.
+ */
+export function labelText(lines: RichLine[], x: number, cy: number, s: Style, anchor: "start" | "middle" | "end", measure: MeasureText): string {
+  if (!s.textAlign) return textBlock(lines, x, cy, s, anchor);
+  const share = { start: 0, middle: 0.5, end: 1 };
+  const to = s.textAlign === "left" ? "start" : s.textAlign === "right" ? "end" : "middle";
+  const w = Math.max(0, ...lines.map((l) => lineWidth(l, s, measure)));
+  return textBlock(lines, x + (share[to] - share[anchor]) * w, cy, s, to);
 }
 
 /**

@@ -192,6 +192,16 @@ const ATTRS: Record<string, AttrInfo> = {
   "align-middle": { detail: "vertical middle onto another node's", on: NODE, ids: "node", example: "align-middle: other" },
   "corner-radius": { detail: "corner radius (edges: rounded bends)", on: ["storage", "state", "edge"], example: "corner-radius: 12" },
   "human-size": { detail: "height of the human figure in px", on: ["agent"], example: "human-size: 40" },
+  "text-align": {
+    detail: "lines of the label inside its text block",
+    on: [...NODE, "edge"],
+    example: "text-align: center",
+    values: [
+      ["left", "default for labels with a list"],
+      ["center", "also centers list items"],
+      ["right", ""],
+    ],
+  },
   "table-align": {
     detail: "table position inside the storage",
     on: ["storage"],

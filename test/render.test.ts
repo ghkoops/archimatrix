@@ -97,6 +97,11 @@ a <-> s
     // Lower right is empty: the block fits inside (the sheet only gains its margin).
     const free = renderSvg(`${base}titleblock {\n  project: P\n}\n`);
     expect(free).toContain('class="am-titleblock"');
+    // `\\n` breaks the line, quoted or not; `\\\\n` stays literal.
+    const lines = (value: string) => renderSvg(`${base}titleblock {\n  description: ${value}\n}\n`);
+    expect(lines("one\\ntwo")).toMatch(/>one<\/tspan><tspan[^>]*>two<\/tspan>/);
+    expect(lines("one \\n two")).toBe(lines('"one\\ntwo"'));
+    expect(lines("one\\\\ntwo")).toContain(">one\\ntwo<");
     expect(free).toContain(">PROJECT<");
     expect(size(free)[3]).toBe(plain[3]! + 16);
     // An edge through the corner: the sheet grows downwards.
