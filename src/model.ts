@@ -350,13 +350,15 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
 
   // ER arc attributes: only on edges, only in ER diagrams.
   const ER_ARC = new Set(["card-from", "card-to", "role-from", "role-to"]);
-  /** Lane attributes (dividers, title font): a warning elsewhere. */
-  const LANE_ONLY = new Set(["border", "stroke-dasharray", "font-style", "font-weight"]);
+  /** Lane attributes (divider sides, title font): a warning elsewhere. */
+  const LANE_ONLY = new Set(["border", "font-style", "font-weight"]);
   for (const n of model.nodes.values()) {
     for (const a of n.attrs) if (ER_ARC.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to edges of ER diagrams`, a.loc));
     // Lane divider lines (Petri nets).
     for (const a of n.attrs) if (LANE_ONLY.has(a.key) && n.kind !== "lane") diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
     for (const a of n.attrs) {
+      if (a.key === "stroke-dasharray" && n.kind === "relation" && !n.flags.includes("reified"))
+        diagnostics.push(warning(`"stroke-dasharray" has no effect on relations (only on reified ones)`, a.loc));
       const v = String(a.values[0]);
       if ((a.key === "min-width" || a.key === "min-height") && (n.kind === "place" || n.kind === "nop" || n.kind === "channel"))
         diagnostics.push(warning(`"${a.key}" has no effect on ${n.kind}s (fixed size)`, a.loc));
@@ -365,7 +367,10 @@ export function buildModel(ast: Diagram): { model: Model; diagnostics: Diagnosti
     }
   }
   for (const e of model.edges) {
-    for (const a of e.attrs) if (LANE_ONLY.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+    for (const a of e.attrs) {
+      if (LANE_ONLY.has(a.key)) diagnostics.push(warning(`"${a.key}" only applies to lanes`, a.loc));
+      if (a.key === "stroke-dasharray") diagnostics.push(warning(`"stroke-dasharray" only applies to nodes`, a.loc));
+    }
   }
   for (const e of model.edges) {
     for (const a of e.attrs) {

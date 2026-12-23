@@ -4,7 +4,7 @@ import type { Box, TableLayout } from "../../layout/grid.js";
 import { DEFAULTS, figure, labelBlock, labelPlacement, labelTextArea, placeLabel, relationLabelAt, relationLabelSide, storageRadius } from "../../layout/grid.js";
 import type { Point, RoutedEdge } from "../../layout/route.js";
 import type { Style } from "../../render/theme.js";
-import { attrs, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, dashOf, loopsD, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
 import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { MeasureText } from "../../render/text.js";
 import type { DiagramType, RenderContext } from "../registry.js";
@@ -126,11 +126,9 @@ export const fmcBlock: DiagramType = {
         const loops = shape.loops.map((l) => l.map((p) => ({ x: p.x + dx, y: p.y + dy })));
         // Storages: round every corner like a pill (half the thinnest cell).
         const d = loopsD(loops, node.kind === "storage" ? (s.cornerRadius ?? shape.radius) : 0);
-        return `<path${attrs({ d, "fill-rule": "evenodd" })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`;
+        return `<path${attrs({ d, "fill-rule": "evenodd" })}${shapeAttrs(s, dash)}/>`;
       }
-      return `<rect${attrs({ x: b.x, y: b.y, width: b.w, height: b.h, rx: rx || undefined })}${shapeAttrs(s, {
-        "stroke-dasharray": dash,
-      })}/>`;
+      return `<rect${attrs({ x: b.x, y: b.y, width: b.w, height: b.h, rx: rx || undefined })}${shapeAttrs(s, dash)}/>`;
     };
 
     const parts: string[] = [];
@@ -278,7 +276,7 @@ function sharedChannel(ctx: RenderContext, node: ModelNode, box: Box, lines: Ric
   const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
   const parts = [
     // A channel is a location (passive node), so it gets the heavy node outline, like a channel on an edge.
-    `<circle${attrs({ cx: c.x, cy: c.y, r: box.w / 2, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": s.strokeWidth })}/>`,
+    `<circle${attrs({ cx: c.x, cy: c.y, r: box.w / 2, fill: ctx.theme.background, stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dashOf(s) })}/>`,
   ];
   const used = usedSides(ctx, node.id, box);
   const order: SideName[] = ["right", "bottom", "left", "top"];

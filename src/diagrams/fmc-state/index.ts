@@ -76,8 +76,7 @@ export const fmcState: DiagramType = {
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);
       parts.push(
-        `<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h, rx: rx || undefined })}${shapeAttrs(s, {
-        })}/>`,
+        `<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h, rx: rx || undefined })}${shapeAttrs(s)}/>`,
       );
       if (s.start) {
         const i = START_INSET;

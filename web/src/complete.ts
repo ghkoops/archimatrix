@@ -236,7 +236,7 @@ const ATTRS: Record<string, AttrInfo> = {
   "font-style": { detail: "lane title: normal or italic (default)", on: ["lane"], example: "font-style: normal", values: [["italic", "slanted (default)"], ["normal", "upright"]] },
   "font-weight": { detail: "lane title: normal or bold (default)", on: ["lane"], example: "font-weight: normal", values: [["bold", "bold (default)"], ["normal", "regular"]] },
   border: { detail: "lane: sides with a divider line", on: ["lane"], example: "border: right bottom", values: [["all", "every side"], ["none", "no divider"], ["top", ""], ["right", ""], ["bottom", ""], ["left", ""]] },
-  "stroke-dasharray": { detail: "dash pattern of the lane dividers (none: solid)", on: ["lane"], example: "stroke-dasharray: 8 5", values: [["8 5", "default dashes"], ["none", "solid line"]] },
+  "stroke-dasharray": { detail: "dash pattern of the outline, or of a lane's dividers (none: solid)", on: [...NODE], example: "stroke-dasharray: 8 5", values: [["8 5", "dashes"], ["none", "solid line"]] },
   "route-y": { detail: "where the horizontal part runs: <node> <node> (gap), <node> top|bottom|middle, or an edge", on: ["edge"], ids: "ref", example: "route-y: a b" },
   "min-width": { detail: "smallest box width: px and/or nodes to be as wide as (grows for a longer label)", on: [...NODE], ids: "ref", example: "min-width: 150" },
   "min-height": { detail: "smallest box height: px and/or nodes to be as tall as (grows for a longer label)", on: [...NODE], ids: "ref", example: "min-height: 50" },

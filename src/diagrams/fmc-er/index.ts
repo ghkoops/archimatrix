@@ -117,7 +117,7 @@ export const fmcEr: DiagramType = {
       const r = box.w / 2;
       const cx = box.x + r;
       const cy = box.y + r;
-      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s, { "stroke-dasharray": dash })}/>`);
+      parts.push(`<circle${attrs({ cx, cy, r })}${shapeAttrs(s, dash)}/>`);
       if (node.kind === "relation") {
         // Reified relation: its qualifier, and the relation symbol below it (placed by the layout).
         const sym = ctx.layout.symbols.get(node.id)!;
@@ -131,9 +131,7 @@ export const fmcEr: DiagramType = {
     } else {
       const rx = ctx.layout.radii.get(node.id) ?? storageRadius(box);
       parts.push(
-        `<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h, rx: rx || undefined })}${shapeAttrs(s, {
-          "stroke-dasharray": dash,
-        })}/>`,
+        `<rect${attrs({ x: box.x, y: box.y, width: box.w, height: box.h, rx: rx || undefined })}${shapeAttrs(s, dash)}/>`,
       );
       parts.push(...label(ctx, node, box, lines, s));
     }

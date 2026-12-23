@@ -4,7 +4,7 @@ import type { Box } from "../../layout/grid.js";
 import { DEFAULTS, PETRI, RELATION, centeredText, labelBlock, labelTextArea, placeLabel, labelPlacement, relationLabelAt, relationLabelSide, sequenceLayout, LABEL_ATTRS } from "../../layout/grid.js";
 import type { RoutedEdge } from "../../layout/route.js";
 import { applyAttrs, defaultTheme, type Style } from "../../render/theme.js";
-import { attrs, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
+import { attrs, dashOf, n, pathD, shapeAttrs, textBlock } from "../../render/svg.js";
 import { lineWidth, wrapRich, type RichLine } from "../../render/rich.js";
 import type { DiagramType, RenderContext } from "../registry.js";
 import { arrowHead, canonicalNormal, edgeLabel, edgeLabelSide, shorten } from "../fmc-block/index.js";
@@ -285,9 +285,9 @@ function laneParts(ctx: RenderContext, node: ModelNode, box: Box, lines: RichLin
 
   const siblings = (node.parent?.children ?? ctx.model.children).filter((c) => c.kind === "lane" && c !== node);
   const boxes = siblings.map((c) => ctx.layout.boxes.get(c.id)).filter((b): b is Box => !!b);
-  const dash = s.strokeDasharray ?? "8 5";
+  const dash = dashOf(s, "8 5");
   const line = (x1: number, y1: number, x2: number, y2: number) =>
-    `<line${attrs({ x1: n(x1), y1: n(y1), x2: n(x2), y2: n(y2), stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dash === "none" ? undefined : dash })}/>`;
+    `<line${attrs({ x1: n(x1), y1: n(y1), x2: n(x2), y2: n(y2), stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dash })}/>`;
   const overlapY = (b: Box) => Math.min(box.y + box.h, b.y + b.h) - Math.max(box.y, b.y) > 1;
   const overlapX = (b: Box) => Math.min(box.x + box.w, b.x + b.w) - Math.max(box.x, b.x) > 1;
   // The nearest lane on each side (a divider goes in the middle of the gap to it).

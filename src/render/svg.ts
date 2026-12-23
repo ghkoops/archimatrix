@@ -16,8 +16,15 @@ export function attrs(a: Record<string, string | number | undefined | null>): st
     .join("");
 }
 
-export const shapeAttrs = (s: Style, extra: Record<string, string | number | undefined> = {}) =>
-  attrs({ fill: s.fill, stroke: s.stroke, "stroke-width": s.strokeWidth, ...extra });
+/** Dash pattern of an outline: `stroke-dasharray` from the style (`none` = solid), else `fallback`. */
+export const dashOf = (s: Style, fallback?: string): string | undefined => {
+  const dash = s.strokeDasharray ?? fallback;
+  return dash === "none" ? undefined : dash;
+};
+
+/** Fill and outline of a node; `dash` is its default dash pattern (e.g. of the `variant` flag). */
+export const shapeAttrs = (s: Style, dash?: string) =>
+  attrs({ fill: s.fill, stroke: s.stroke, "stroke-width": s.strokeWidth, "stroke-dasharray": dashOf(s, dash) });
 
 /** Polyline path. With `radius > 0`, bends are rounded (clamped to half the shorter adjacent segment). */
 export function pathD(points: Point[], radius = 0): string {

@@ -215,6 +215,23 @@ describe("shared channels", () => {
     expect(render(`diagram fmc-state\nchannel c\n`).diagnostics.map((d) => d.message)).toContainEqual(expect.stringMatching(/"channel" belongs to block diagrams/));
   });
 
+  it("dashes node outlines with stroke-dasharray", () => {
+    const src = (value: string, flag = "") =>
+      `diagram fmc-block\nagent a .unclear\nstorage s ${flag} .unclear\na <-> s\nstyle .unclear { stroke-dasharray: ${value} }\n`;
+    const dashes = (svg: string) => [...svg.matchAll(/<rect[^>]*stroke-dasharray="([^"]*)"/g)].map((m) => m[1]);
+    const { svg, diagnostics } = render(src("8 5"));
+    expect(diagnostics).toEqual([]);
+    expect(dashes(svg!)).toEqual(["8 5", "8 5"]);
+    expect(dashes(renderSvg(src("20")))).toEqual(["20", "20"]);
+    // Wins over the default dashes of `variant`.
+    expect(dashes(renderSvg(src("3 2", "variant")))).toEqual(["3 2", "3 2"]);
+    expect(dashes(renderSvg(src("none", "variant")))).toEqual([]);
+    expect(render(`diagram fmc-block\nagent a { stroke-dasharray: 8 5 }\n`).diagnostics).toEqual([]);
+    expect(render(`diagram fmc-block\nagent a\nstorage s\na <-> s { stroke-dasharray: 8 5 }\n`).diagnostics.map((d) => d.message)).toEqual([
+      `"stroke-dasharray" only applies to nodes`,
+    ]);
+  });
+
   it("scopes the responder inside templates", () => {
     const { diagnostics } = render(
       `diagram fmc-block\nlayout {\n  n\n}\ntemplate t() {\n  layout {\n    a ch b\n  }\n  agent a\n  agent b\n  channel ch { responder: b }\n  a -- ch\n  ch -- b\n}\nagent n { use t() }\n`,

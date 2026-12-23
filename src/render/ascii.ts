@@ -111,7 +111,8 @@ function drawNode(g: Grid, n: ModelNode, layout: LayoutResult, model: Model) {
   if (n.kind === "lane") return drawLane(g, n, b, layout, model);
   // Storages, states, entity sets and places are rounded; agents and transitions angular.
   const storage = !isAngular(n);
-  const dashed = n.flags.includes("variant") || n.flags.includes("structure");
+  const dash = layout.styles.get(n.id)?.strokeDasharray ?? null;
+  const dashed = dash === null ? n.flags.includes("variant") || n.flags.includes("structure") : dash !== "none";
   if (n.flags.includes("stacked")) outline(g, { ...b, x: b.x + SX, y: b.y - SY }, storage, dashed, true);
   // Start states (state diagrams): double line `=` for the inner outline.
   outline(g, b, storage, dashed, false, layout.styles.get(n.id)?.start === true);
